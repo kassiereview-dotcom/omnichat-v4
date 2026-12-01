@@ -11,6 +11,7 @@ const crypto = require('crypto');
 const { URL } = require('url');
 const { SimpleWSServer } = require('./ws');
 const { FileStore } = require('./fileStore');
+const { WebPushManager } = require('./webPush');
 
 function getLanUrls(port) {
   const urls = [];
@@ -55,6 +56,7 @@ function startEmbeddedServer(options = {}) {
 
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const fileStore = new FileStore(STORAGE_DIR);
+  const webPushMgr = new WebPushManager(DATA_DIR);
 
   const statePath = path.join(DATA_DIR, 'state.json');
   let state = {
@@ -213,13 +215,56 @@ function startEmbeddedServer(options = {}) {
     return lastRes;
   }
 
+  async function notifyUserWebPush(uid, { title, body, tag, urgent = false }) {
+    const user = state.users[uid];
+    if (!user || !Array.isArray(user.pushSubscriptions) || user.pushSubscriptions.length === 0) return { sent: 0, errors: [] };
+    let sent = 0;
+    const errors = [];
+    const remaining = [];
+    for (const sub of user.pushSubscriptions) {
+      const r = await webPushMgr.sendToSubscription(sub, { title, body, tag, urgent, url: '/' }, { urgent });
+      if (r.ok) {
+        sent++;
+        remaining.push(sub);
+      } else if (r.expired) {
+        // drop expired 404/410 subscription
+      } else {
+        errors.push(r.error || 'Push error');
+        remaining.push(sub);
+      }
+    }
+    if (remaining.length !== user.pushSubscriptions.length) {
+      user.pushSubscriptions = remaining;
+      scheduleSaveState();
+    }
+    return { sent, errors };
+  }
+
   function notifyRecipientsViaNtfy(recipientIds, senderId, { title, message, priority = 4, tags = [] }) {
     const sentTopics = new Set();
     const stamp = formatTimeVN();
+    const urgent = priority >= 5;
+    const uniqueUids = new Set();
     for (const uid of recipientIds || []) {
       if (!uid || uid === senderId) continue;
+      if (uniqueUids.has(uid)) continue;
+      uniqueUids.add(uid);
+
       const user = state.users[uid];
-      if (!user || !user.ntfyTopic) continue;
+      if (!user) continue;
+
+      // 1) Official iOS / Web Push (APNs & FCM) — works even when app is swiped closed!
+      if (Array.isArray(user.pushSubscriptions) && user.pushSubscriptions.length > 0) {
+        notifyUserWebPush(uid, {
+          title,
+          body: `${message} (${stamp})`,
+          tag: `mvt-${urgent ? 'urgent' : 'msg'}-${Date.now()}`,
+          urgent,
+        }).catch(() => {});
+      }
+
+      // 2) Optional ntfy push fallback
+      if (!user.ntfyTopic) continue;
       const isOnline = onlineSockets.has(uid) && onlineSockets.get(uid).size > 0;
       const alwaysPush = user.ntfyAlways !== false;
       if (!alwaysPush && isOnline) continue;
@@ -341,13 +386,74 @@ function startEmbeddedServer(options = {}) {
         return fileStore.streamFile(fileMatch[1], req, res);
       }
 
+      if (req.method === 'GET' && pathname === '/api/push/vapid-public-key') {
+        return sendJson(res, 200, {
+          enabled: webPushMgr.enabled,
+          publicKey: webPushMgr.getPublicKey(),
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/push/subscribe') {
+        const body = await readJsonBody(req);
+        const uid = String(body.userId || '').trim();
+        const sub = body.subscription;
+        if (!uid || !sub || !sub.endpoint) {
+          return sendJson(res, 400, { ok: false, error: 'Thiếu userId hoặc subscription' });
+        }
+        if (!state.users[uid]) {
+          state.users[uid] = { userId: uid, displayName: uid, lastSeen: Date.now() };
+        }
+        const list = Array.isArray(state.users[uid].pushSubscriptions) ? state.users[uid].pushSubscriptions : [];
+        const filtered = list.filter((s) => s && s.endpoint !== sub.endpoint);
+        filtered.push(sub);
+        state.users[uid].pushSubscriptions = filtered.slice(-5);
+        scheduleSaveState();
+        return sendJson(res, 200, { ok: true, count: state.users[uid].pushSubscriptions.length });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/push/unsubscribe') {
+        const body = await readJsonBody(req);
+        const uid = String(body.userId || '').trim();
+        const endpoint = String(body.endpoint || '').trim();
+        if (uid && state.users[uid] && Array.isArray(state.users[uid].pushSubscriptions)) {
+          state.users[uid].pushSubscriptions = state.users[uid].pushSubscriptions.filter((s) => s && s.endpoint !== endpoint);
+          scheduleSaveState();
+        }
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/push/test') {
+        const body = await readJsonBody(req);
+        const uid = String(body.userId || '').trim();
+        if (!uid) return sendJson(res, 400, { ok: false, error: 'Thiếu userId' });
+        const r = await notifyUserWebPush(uid, {
+          title: '🔔 MVT CHAT · Thông báo iOS hoạt động!',
+          body: `Bạn sẽ nhận tin nhắn & cảnh báo ngay cả khi vuốt thoát hẳn app (${formatTimeVN()})`,
+          tag: 'mvt-test-' + Date.now(),
+          urgent: true,
+        });
+        return sendJson(res, 200, { ok: r.sent > 0, sent: r.sent, errors: r.errors });
+      }
+
       if (req.method === 'GET' && fs.existsSync(RENDERER_DIR)) {
         const rel = pathname === '/' ? '/index.html' : pathname;
         const safeTarget = path.normalize(path.join(RENDERER_DIR, rel));
         if (safeTarget.startsWith(RENDERER_DIR) && fs.existsSync(safeTarget) && fs.statSync(safeTarget).isFile()) {
           const ext = path.extname(safeTarget).toLowerCase();
-          res.writeHead(200, { 'Content-Type': MIME_MAP[ext] || 'application/octet-stream' });
-          fs.createReadStream(safeTarget).pipe(res);
+          const headers = {
+            'Content-Type': MIME_MAP[ext] || 'application/octet-stream',
+            'Access-Control-Allow-Origin': '*',
+          };
+          if (rel === '/sw.js') {
+            headers['Service-Worker-Allowed'] = '/';
+            headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
+          } else if (rel === '/index.html' || rel === '/manifest.json') {
+            headers['Cache-Control'] = 'no-cache';
+          }
+          const data = fs.readFileSync(safeTarget);
+          headers['Content-Length'] = data.length;
+          res.writeHead(200, headers);
+          res.end(data);
           return;
         }
       }

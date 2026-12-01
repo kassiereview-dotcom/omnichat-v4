@@ -4,6 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>MVT CHAT</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MVT CHAT" />
+  <meta name="theme-color" content="#0a84ff" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Merriweather:wght@400;700&family=Nunito:wght@500;600;700;800&family=Patrick+Hand&family=Quicksand:wght@500;600;700&display=swap" rel="stylesheet" />
@@ -109,6 +115,10 @@
 
       <div class="search-box">
         <input id="searchInput" type="text" placeholder="Tìm người dùng hoặc nhóm..." />
+      </div>
+
+      <div id="iosPushQuickBar" class="hidden" style="padding: 4px 14px 4px;">
+        <button id="btnQuickEnablePush" class="btn-primary full-width" style="padding:8px 12px; font-size:12px; border-radius:10px;">🔔 Bật thông báo iOS (Thoát app vẫn báo)</button>
       </div>
 
       <div class="list-section-header">
@@ -341,35 +351,43 @@
         <div id="fontList" class="ios-grouped-list"></div>
       </div>
 
-      <!-- Tab 4: iPhone Background Push via ntfy -->
+      <!-- Tab 4: Official iOS Web Push (PWA) + ntfy fallback -->
       <div class="studio-pane hidden" id="studioPanePush">
         <div class="studio-section-head">
-          <span>ĐẨY THÔNG BÁO RA IPHONE KHI THOÁT APP (NTFY)</span>
+          <span>🔔 THÔNG BÁO CHÍNH CHỦ iOS (PWA — THOÁT HẲN APP VẪN BÁO)</span>
         </div>
-        <div class="info-pill" style="margin-top:0; margin-bottom:12px;">
-          <strong>Cách bật trong 30 giây (Miễn phí 100%):</strong><br/>
-          1. Tải app <strong>ntfy</strong> miễn phí từ App Store trên iPhone.<br/>
-          2. Bấm <strong>Tạo mã bí mật</strong> bên dưới, copy mã đó rồi dán vào app <strong>ntfy</strong> (bấm <code>+</code> → Subscribe).<br/>
-          3. Bấm <strong>Lưu</strong> &amp; <strong>Gửi thử</strong>. Từ giờ dù vuốt thoát MVT CHAT hay khóa màn hình, tin nhắn, gọi đến &amp; nút <strong>🚨 Cảnh báo</strong> vẫn nổ chuông trên iPhone!
+        <div class="info-pill" style="margin-top:0; margin-bottom:10px;">
+          <strong>Không cần app phụ, không hết hạn 7 ngày:</strong><br/>
+          1. Trên <strong>Safari iPhone</strong>, mở link <code>https://toanthainguyen.taile10468.ts.net</code>.<br/>
+          2. Bấm <strong>Chia sẻ (↑)</strong> → <strong>Thêm vào màn hình chính</strong>.<br/>
+          3. Mở biểu tượng <strong>MVT CHAT</strong> ngoài màn hình chính rồi bấm nút xanh bên dưới (1 lần duy nhất)!
         </div>
+        <div class="action-bar" style="margin-top:8px; margin-bottom:8px;">
+          <button id="btnEnableWebPush" class="btn-primary">🔔 Bật thông báo iOS ngay</button>
+          <button id="btnTestWebPush" class="btn-ghost">🧪 Gửi thử thông báo iOS</button>
+        </div>
+        <div id="webPushStatusMsg" class="info-pill hidden" style="margin-top:6px; margin-bottom:14px;"></div>
 
-        <label class="field-label">Tên kênh ntfy bí mật cho tài khoản này (viết liền không dấu)</label>
-        <div class="inline-input-row">
-          <input id="inputNtfyTopic" type="text" placeholder="Ví dụ: mvtchat-9k4x2p8a" />
-          <button id="btnGenNtfyTopic" class="btn-ghost" title="Tạo mã bí mật ngẫu nhiên">🎲 Tạo mã</button>
-          <button id="btnCopyNtfyTopic" class="btn-ghost" title="Copy tên kênh">📋</button>
-        </div>
-
-        <label class="mode-chip" style="margin-top:10px;">
-          <input id="chkNtfyAlways" type="checkbox" checked />
-          <span>Luôn đẩy sang ntfy (nhận ngay cả khi vừa khóa màn hình)</span>
-        </label>
-
-        <div class="action-bar" style="margin-top:12px;">
-          <button id="btnSaveNtfy" class="btn-primary">💾 Lưu kênh ntfy</button>
-          <button id="btnTestNtfy" class="btn-ghost">🔔 Gửi thử thông báo ngay</button>
-        </div>
-        <div id="ntfyStatusMsg" class="info-pill hidden"></div>
+        <details style="margin-top:12px;">
+          <summary style="cursor:pointer; font-size:12px; font-weight:700; color:var(--muted); padding:6px 0;">⚙️ Dự phòng qua app ntfy (nếu cần)</summary>
+          <div style="margin-top:8px;">
+            <label class="field-label">Tên kênh ntfy bí mật cho tài khoản này</label>
+            <div class="inline-input-row">
+              <input id="inputNtfyTopic" type="text" placeholder="Ví dụ: mvtchat-9k4x2p8a" />
+              <button id="btnGenNtfyTopic" class="btn-ghost" title="Tạo mã bí mật ngẫu nhiên">🎲 Tạo mã</button>
+              <button id="btnCopyNtfyTopic" class="btn-ghost" title="Copy tên kênh">📋</button>
+            </div>
+            <label class="mode-chip" style="margin-top:10px;">
+              <input id="chkNtfyAlways" type="checkbox" checked />
+              <span>Luôn đẩy sang ntfy</span>
+            </label>
+            <div class="action-bar" style="margin-top:10px;">
+              <button id="btnSaveNtfy" class="btn-primary">💾 Lưu kênh ntfy</button>
+              <button id="btnTestNtfy" class="btn-ghost">🔔 Gửi thử ntfy</button>
+            </div>
+            <div id="ntfyStatusMsg" class="info-pill hidden"></div>
+          </div>
+        </details>
       </div>
 
       <div class="modal-actions">

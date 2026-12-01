@@ -333,12 +333,13 @@
         while (pendingWsMessages.length > 0 && appState.ws && appState.ws.readyState === WebSocket.OPEN) {
           appState.ws.send(JSON.stringify(pendingWsMessages.shift()));
         }
-        // Ask desktop OS notification permission once logged in
+        // Ask desktop OS notification permission once logged in & sync PWA Web Push
         try {
-          if ('Notification' in window && Notification.permission === 'default') {
+          if ('Notification' in window && Notification.permission === 'default' && window.omniNative) {
             Notification.requestPermission().catch(() => {});
           }
         } catch (_) {}
+        syncExistingWebPush();
       } else if (msg.type === 'pong-check') {
         lastPongAt = Date.now();
       } else if (msg.type === 'users-update') {
@@ -1375,6 +1376,157 @@
       });
     });
   }
+
+  // =========================================================================
+  // Official iOS / Web Push (PWA via Apple APNs & FCM — works when app closed!)
+  // =========================================================================
+  const btnEnableWebPush = document.getElementById('btnEnableWebPush');
+  const btnTestWebPush = document.getElementById('btnTestWebPush');
+  const webPushStatusMsg = document.getElementById('webPushStatusMsg');
+  const iosPushQuickBar = document.getElementById('iosPushQuickBar');
+  const btnQuickEnablePush = document.getElementById('btnQuickEnablePush');
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; i++) outputArray[i] = rawData.charCodeAt(i);
+    return outputArray;
+  }
+
+  function showWebPushStatus(text) {
+    if (!webPushStatusMsg) return;
+    webPushStatusMsg.textContent = text;
+    webPushStatusMsg.classList.remove('hidden');
+  }
+
+  function isIosDevice() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  function isStandalonePwa() {
+    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  }
+
+  async function syncExistingWebPush() {
+    if (window.omniNative && window.omniNative.isElectron) return;
+    if (!/^https?:/i.test(window.location.protocol)) return;
+
+    const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    if (!canPush) {
+      if (isIosDevice() && !isStandalonePwa() && iosPushQuickBar) {
+        iosPushQuickBar.classList.remove('hidden');
+        if (btnQuickEnablePush) btnQuickEnablePush.textContent = '📲 Thêm ra MH chính để bật thông báo iOS';
+      }
+      return;
+    }
+
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      const existing = await reg.pushManager.getSubscription();
+      if (existing && appState.userId) {
+        await fetch(`${appState.serverUrl}/api/push/subscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: appState.userId, subscription: existing.toJSON() }),
+        });
+        if (iosPushQuickBar) iosPushQuickBar.classList.add('hidden');
+        showWebPushStatus('✅ Thông báo iOS chính chủ đang BẬT! Bạn có thể vuốt thoát hẳn app mà vẫn nhận tin nhắn & cảnh báo.');
+      } else if (iosPushQuickBar) {
+        iosPushQuickBar.classList.remove('hidden');
+      }
+    } catch (_) {}
+  }
+
+  async function enableWebPushFlow() {
+    if (window.omniNative && window.omniNative.isElectron) {
+      showWebPushStatus('ℹ️ Trên Windows, MVT CHAT đã dùng thông báo hệ thống + chạy ngầm dưới khay Taskbar. Hãy bấm nút này trên iPhone!');
+      return;
+    }
+    if (isIosDevice() && !isStandalonePwa()) {
+      const msg = '📲 Trên iPhone, bạn cần bấm nút Chia sẻ (↑) ở dưới Safari → chọn "Thêm vào màn hình chính", sau đó mở biểu tượng MVT CHAT ngoài màn hình chính rồi bấm lại nút này!';
+      showWebPushStatus(msg);
+      alert(msg);
+      return;
+    }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      const msg = '⚠️ Trình duyệt hiện tại chưa hỗ trợ Web Push (trên iPhone cần iOS 16.4+ và mở qua link HTTPS từ màn hình chính).';
+      showWebPushStatus(msg);
+      alert(msg);
+      return;
+    }
+
+    try {
+      showWebPushStatus('⏳ Đang xin quyền thông báo iOS...');
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        showWebPushStatus('❌ Bạn chưa cấp quyền Thông báo. Vào Cài đặt iPhone → Thông báo → MVT CHAT để bật lại.');
+        return;
+      }
+
+      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      await navigator.serviceWorker.ready;
+
+      const keyRes = await fetch(`${appState.serverUrl}/api/push/vapid-public-key`);
+      const keyData = await keyRes.json();
+      if (!keyData.enabled || !keyData.publicKey) {
+        showWebPushStatus('❌ Máy chủ Windows chưa bật Web Push (hãy cập nhật lại MVT CHAT trên Windows).');
+        return;
+      }
+
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
+        });
+      }
+
+      const saveRes = await fetch(`${appState.serverUrl}/api/push/subscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: appState.userId, subscription: sub.toJSON() }),
+      });
+      if (!saveRes.ok) throw new Error('Không lưu được đăng ký thông báo lên server');
+
+      if (iosPushQuickBar) iosPushQuickBar.classList.add('hidden');
+      showWebPushStatus('✅ Đã bật thông báo iOS chính chủ thành công! Đang gửi thử 1 thông báo...');
+
+      await fetch(`${appState.serverUrl}/api/push/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: appState.userId }),
+      });
+    } catch (err) {
+      showWebPushStatus('❌ Lỗi bật thông báo: ' + (err && err.message ? err.message : err));
+    }
+  }
+
+  async function testWebPushFlow() {
+    if (!appState.userId) return;
+    showWebPushStatus('⏳ Đang gửi thông báo thử tới thiết bị đã đăng ký...');
+    try {
+      const r = await fetch(`${appState.serverUrl}/api/push/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: appState.userId }),
+      });
+      const data = await r.json();
+      if (data.ok) {
+        showWebPushStatus(`✅ Đã gửi thành công tới ${data.sent} thiết bị! Nếu không thấy hiện, hãy vuốt ẩn app hoặc kiểm tra Cài đặt Thông báo iPhone.`);
+      } else {
+        showWebPushStatus('⚠️ Chưa có thiết bị nào đăng ký cho tài khoản này. Hãy bấm "🔔 Bật thông báo iOS ngay" trên iPhone trước!');
+      }
+    } catch (err) {
+      showWebPushStatus('❌ Lỗi gửi thử: ' + (err && err.message ? err.message : err));
+    }
+  }
+
+  if (btnEnableWebPush) btnEnableWebPush.addEventListener('click', enableWebPushFlow);
+  if (btnQuickEnablePush) btnQuickEnablePush.addEventListener('click', enableWebPushFlow);
+  if (btnTestWebPush) btnTestWebPush.addEventListener('click', testWebPushFlow);
 
   // =========================================================================
   // ntfy Push Notifications (iPhone alerts when app is closed / locked)
