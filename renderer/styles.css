@@ -416,9 +416,11 @@ html, body {
   cursor: pointer;
 }
 
-.composer-row { display: flex; gap: 10px; align-items: center; }
+.composer-row { display: flex; gap: 8px; align-items: center; }
+.composer-row .icon-btn { flex-shrink: 0; }
 .composer-row input[type="text"] {
   flex: 1;
+  min-width: 0;
   padding: 11px 15px;
   border-radius: 12px;
   border: 1px solid var(--border);

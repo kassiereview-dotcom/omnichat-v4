@@ -230,7 +230,16 @@
     ws.onopen = () => {
       wsStatusDot.className = 'status-dot online';
       sidebarServerLabel.textContent = 'Đã kết nối · E2EE Bật';
-      sendWs({ type: 'auth', userId: appState.userId, displayName: appState.displayName, publicKeyJwk });
+      const savedTopic = localStorage.getItem('mvt_ntfy_topic') || undefined;
+      const savedAlways = localStorage.getItem('mvt_ntfy_always');
+      sendWs({
+        type: 'auth',
+        userId: appState.userId,
+        displayName: appState.displayName,
+        publicKeyJwk,
+        ntfyTopic: savedTopic,
+        ntfyAlways: savedAlways === null ? undefined : savedAlways !== '0',
+      });
     };
 
     ws.onmessage = async (event) => {
@@ -240,6 +249,11 @@
         appState.rooms = msg.rooms || [];
         appState.iceServers = msg.iceServers || appState.iceServers;
         appState.chunkSizeMB = msg.chunkSizeMB || 4;
+        if (msg.user && msg.user.ntfyTopic) {
+          localStorage.setItem('mvt_ntfy_topic', msg.user.ntfyTopic);
+          localStorage.setItem('mvt_ntfy_always', msg.user.ntfyAlways === false ? '0' : '1');
+        }
+        syncNtfyInputsFromStorage();
         for (const room of appState.rooms) await tryUnwrapRoomKey(room);
 
         myAvatar.textContent = initials(appState.displayName);
@@ -276,6 +290,20 @@
         }
       } else if (msg.type === 'nudge-alert') {
         triggerIncomingAlertBanner(msg.fromName || msg.fromUserId || 'Ai đó');
+      } else if (msg.type === 'ntfy-saved') {
+        localStorage.setItem('mvt_ntfy_topic', msg.ntfyTopic || '');
+        localStorage.setItem('mvt_ntfy_always', msg.ntfyAlways === false ? '0' : '1');
+        showNtfyStatus(
+          msg.ntfyTopic
+            ? `✅ Đã lưu kênh ntfy: ${msg.ntfyTopic}. Hãy đảm bảo bạn đã Subscribe đúng tên kênh này trong app ntfy trên iPhone!`
+            : 'ℹ️ Đã tắt thông báo đẩy ntfy cho tài khoản này.'
+        );
+      } else if (msg.type === 'ntfy-test-result') {
+        showNtfyStatus(
+          msg.ok
+            ? '✅ Đã bắn thông báo thử thành công! Kiểm tra thông báo trên iPhone (app ntfy) ngay nhé.'
+            : `❌ Chưa gửi được thông báo: ${msg.error || 'Kiểm tra mạng Internet hoặc tên kênh ntfy.'}`
+        );
       } else if (msg.type === 'signal' && msg.channel === 'p2p-file') {
         const sender = findUser(msg.fromUserId);
         await transferMgr.handleP2PSignal(msg, sender ? sender.publicKeyJwk : null);
@@ -291,7 +319,12 @@
       } else if (msg.type === 'call-end') {
         callMgr.endCall(false);
       } else if (msg.type === 'peer-offline') {
-        alert('Người nhận đang ngoại tuyến. Hãy dùng chế độ "Server riêng" để gửi file offline!');
+        if (msg.originalType === 'call-invite') {
+          alert('Người nhận đang thoát app / tắt màn hình. Nếu họ đã bật thông báo ntfy, máy chủ vừa gửi thông báo gọi đến tới iPhone của họ!');
+          callMgr.endCall(false);
+        } else {
+          alert('Người nhận đang ngoại tuyến. Hãy dùng chế độ "Server (Resume)" để gửi file offline!');
+        }
       }
     };
 
@@ -1248,7 +1281,83 @@
         document.getElementById('studioPaneSounds').classList.toggle('hidden', tab !== 'sounds');
         document.getElementById('studioPaneWallpapers').classList.toggle('hidden', tab !== 'wallpapers');
         document.getElementById('studioPaneFonts').classList.toggle('hidden', tab !== 'fonts');
+        const pushPane = document.getElementById('studioPanePush');
+        if (pushPane) pushPane.classList.toggle('hidden', tab !== 'push');
       });
+    });
+  }
+
+  // =========================================================================
+  // ntfy Push Notifications (iPhone alerts when app is closed / locked)
+  // =========================================================================
+  const inputNtfyTopic = document.getElementById('inputNtfyTopic');
+  const chkNtfyAlways = document.getElementById('chkNtfyAlways');
+  const ntfyStatusMsg = document.getElementById('ntfyStatusMsg');
+
+  function syncNtfyInputsFromStorage() {
+    if (inputNtfyTopic) inputNtfyTopic.value = localStorage.getItem('mvt_ntfy_topic') || '';
+    if (chkNtfyAlways) chkNtfyAlways.checked = localStorage.getItem('mvt_ntfy_always') !== '0';
+  }
+  syncNtfyInputsFromStorage();
+
+  function showNtfyStatus(text) {
+    if (!ntfyStatusMsg) return;
+    ntfyStatusMsg.textContent = text;
+    ntfyStatusMsg.classList.remove('hidden');
+  }
+
+  const btnGenNtfyTopic = document.getElementById('btnGenNtfyTopic');
+  if (btnGenNtfyTopic && inputNtfyTopic) {
+    btnGenNtfyTopic.addEventListener('click', () => {
+      const rand = Array.from(crypto.getRandomValues(new Uint8Array(5)))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      const prefix = (appState.userId || 'mvt').replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 8) || 'mvt';
+      inputNtfyTopic.value = `mvtchat-${prefix}-${rand}`;
+      showNtfyStatus('🎲 Đã tạo mã kênh bí mật! Hãy bấm 📋 Copy để dán vào app ntfy trên iPhone, sau đó bấm 💾 Lưu.');
+    });
+  }
+
+  const btnCopyNtfyTopic = document.getElementById('btnCopyNtfyTopic');
+  if (btnCopyNtfyTopic && inputNtfyTopic) {
+    btnCopyNtfyTopic.addEventListener('click', async () => {
+      const val = inputNtfyTopic.value.trim();
+      if (!val) return showNtfyStatus('⚠️ Chưa có tên kênh để copy. Hãy bấm 🎲 Tạo mã trước.');
+      try {
+        await navigator.clipboard.writeText(val);
+        showNtfyStatus(`📋 Đã copy "${val}"! Mở app ntfy trên iPhone → bấm + → dán vào rồi Subscribe.`);
+      } catch (_) {
+        inputNtfyTopic.select();
+        showNtfyStatus(`Hãy copy mã kênh: ${val}`);
+      }
+    });
+  }
+
+  const btnSaveNtfy = document.getElementById('btnSaveNtfy');
+  if (btnSaveNtfy && inputNtfyTopic) {
+    btnSaveNtfy.addEventListener('click', () => {
+      const topic = inputNtfyTopic.value.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      inputNtfyTopic.value = topic;
+      const alwaysNotify = chkNtfyAlways ? chkNtfyAlways.checked : true;
+      localStorage.setItem('mvt_ntfy_topic', topic);
+      localStorage.setItem('mvt_ntfy_always', alwaysNotify ? '1' : '0');
+      sendWs({ type: 'set-ntfy', topic, serverUrl: 'https://ntfy.sh', alwaysNotify });
+      showNtfyStatus('⏳ Đang lưu cấu hình kênh ntfy lên máy chủ...');
+    });
+  }
+
+  const btnTestNtfy = document.getElementById('btnTestNtfy');
+  if (btnTestNtfy && inputNtfyTopic) {
+    btnTestNtfy.addEventListener('click', () => {
+      const topic = inputNtfyTopic.value.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!topic) return showNtfyStatus('⚠️ Hãy bấm 🎲 Tạo mã hoặc nhập tên kênh ntfy trước.');
+      inputNtfyTopic.value = topic;
+      const alwaysNotify = chkNtfyAlways ? chkNtfyAlways.checked : true;
+      localStorage.setItem('mvt_ntfy_topic', topic);
+      localStorage.setItem('mvt_ntfy_always', alwaysNotify ? '1' : '0');
+      sendWs({ type: 'set-ntfy', topic, serverUrl: 'https://ntfy.sh', alwaysNotify });
+      sendWs({ type: 'test-ntfy', topic, serverUrl: 'https://ntfy.sh' });
+      showNtfyStatus('⏳ Đang gửi thông báo thử sang ntfy...');
     });
   }
 

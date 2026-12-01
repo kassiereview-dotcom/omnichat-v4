@@ -3,6 +3,7 @@
  * Chạy trực tiếp bên trong ứng dụng Electron (hoặc chạy độc lập bằng `node core/embeddedServer.js`)
  */
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -131,6 +132,76 @@ function startEmbeddedServer(options = {}) {
       ...u,
       online: onlineSockets.has(u.userId) && onlineSockets.get(u.userId).size > 0,
     }));
+  }
+
+  function sendNtfyPush({ topic, serverUrl = 'https://ntfy.sh', title, message, priority = 3, tags = [], click = 'mvtchat://open' }) {
+    return new Promise((resolve) => {
+      const cleanTopic = String(topic || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!cleanTopic) return resolve({ ok: false, error: 'Chưa nhập tên kênh ntfy' });
+      const base = String(serverUrl || 'https://ntfy.sh').trim().replace(/\/+$/, '') || 'https://ntfy.sh';
+      let parsed;
+      try {
+        parsed = new URL(base + '/');
+      } catch (_) {
+        return resolve({ ok: false, error: 'Địa chỉ máy chủ ntfy không hợp lệ' });
+      }
+      const lib = parsed.protocol === 'http:' ? http : https;
+      const body = JSON.stringify({
+        topic: cleanTopic,
+        title: String(title || 'MVT CHAT'),
+        message: String(message || 'Bạn có thông báo mới'),
+        priority: Number(priority) || 3,
+        tags: Array.isArray(tags) ? tags : [],
+        click: click || undefined,
+      });
+      const req = lib.request(
+        parsed,
+        {
+          method: 'POST',
+          timeout: 6000,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Length': Buffer.byteLength(body),
+          },
+        },
+        (res) => {
+          res.resume();
+          resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode });
+        }
+      );
+      req.on('timeout', () => {
+        req.destroy();
+        resolve({ ok: false, error: 'Hết thời gian kết nối ntfy' });
+      });
+      req.on('error', (err) => {
+        resolve({ ok: false, error: err && err.message ? err.message : 'Lỗi gửi ntfy' });
+      });
+      req.write(body);
+      req.end();
+    });
+  }
+
+  function notifyRecipientsViaNtfy(recipientIds, senderId, { title, message, priority = 3, tags = [] }) {
+    const sentTopics = new Set();
+    for (const uid of recipientIds || []) {
+      if (!uid || uid === senderId) continue;
+      const user = state.users[uid];
+      if (!user || !user.ntfyTopic) continue;
+      const isOnline = onlineSockets.has(uid) && onlineSockets.get(uid).size > 0;
+      const alwaysPush = user.ntfyAlways !== false;
+      if (!alwaysPush && isOnline) continue;
+      const key = `${user.ntfyServer || 'https://ntfy.sh'}|${user.ntfyTopic}`;
+      if (sentTopics.has(key)) continue;
+      sentTopics.add(key);
+      sendNtfyPush({
+        topic: user.ntfyTopic,
+        serverUrl: user.ntfyServer || 'https://ntfy.sh',
+        title,
+        message,
+        priority,
+        tags,
+      }).catch(() => {});
+    }
   }
 
   function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
@@ -277,10 +348,15 @@ function startEmbeddedServer(options = {}) {
         if (!onlineSockets.has(userId)) onlineSockets.set(userId, new Set());
         onlineSockets.get(userId).add(ws);
 
+        const prevUser = state.users[userId] || {};
         state.users[userId] = {
+          ...prevUser,
           userId,
           displayName,
-          publicKeyJwk: msg.publicKeyJwk || (state.users[userId] && state.users[userId].publicKeyJwk) || null,
+          publicKeyJwk: msg.publicKeyJwk || prevUser.publicKeyJwk || null,
+          ntfyTopic: msg.ntfyTopic !== undefined ? String(msg.ntfyTopic || '').trim() : (prevUser.ntfyTopic || ''),
+          ntfyServer: msg.ntfyServer !== undefined ? String(msg.ntfyServer || 'https://ntfy.sh').trim() : (prevUser.ntfyServer || 'https://ntfy.sh'),
+          ntfyAlways: msg.ntfyAlways !== undefined ? !!msg.ntfyAlways : (prevUser.ntfyAlways !== false),
           lastSeen: Date.now(),
         };
 
@@ -355,14 +431,70 @@ function startEmbeddedServer(options = {}) {
         if (targetUserId) {
           sendToUser(senderId, { type: 'chat-message', message: record });
           if (targetUserId !== senderId) sendToUser(targetUserId, { type: 'chat-message', message: record });
+          notifyRecipientsViaNtfy([targetUserId], senderId, {
+            title: `💬 ${record.senderName} · MVT CHAT`,
+            message: record.kind === 'server-file' && record.attachment
+              ? `📎 Đã gửi tệp: ${record.attachment.fileName || 'Tệp mới'}`
+              : '🔒 Bạn có tin nhắn mới trong MVT CHAT',
+            priority: 3,
+            tags: ['speech_balloon'],
+          });
         } else {
           const room = state.rooms[roomId];
+          const members = (room && room.members && room.members.length > 0)
+            ? room.members
+            : Object.keys(state.users);
           if (room && room.members && room.members.length > 0) {
             for (const m of room.members) sendToUser(m, { type: 'chat-message', message: record });
           } else {
             broadcast({ type: 'chat-message', message: record });
           }
+          notifyRecipientsViaNtfy(members, senderId, {
+            title: `💬 ${record.senderName} (${room ? room.name : 'Nhóm'})`,
+            message: record.kind === 'server-file' && record.attachment
+              ? `📎 Đã gửi tệp: ${record.attachment.fileName || 'Tệp mới'}`
+              : '🔒 Có tin nhắn nhóm mới trong MVT CHAT',
+            priority: 3,
+            tags: ['speech_balloon'],
+          });
         }
+        return;
+      }
+
+      if (type === 'set-ntfy') {
+        const cleanTopic = String(msg.topic || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+        const cleanServer = String(msg.serverUrl || 'https://ntfy.sh').trim().replace(/\/+$/, '') || 'https://ntfy.sh';
+        const always = msg.alwaysNotify !== false;
+        if (state.users[senderId]) {
+          state.users[senderId].ntfyTopic = cleanTopic;
+          state.users[senderId].ntfyServer = cleanServer;
+          state.users[senderId].ntfyAlways = always;
+          scheduleSaveState();
+        }
+        ws.send(JSON.stringify({
+          type: 'ntfy-saved',
+          ntfyTopic: cleanTopic,
+          ntfyServer: cleanServer,
+          ntfyAlways: always,
+        }));
+        return;
+      }
+
+      if (type === 'test-ntfy') {
+        const cleanTopic = String(msg.topic || (state.users[senderId] && state.users[senderId].ntfyTopic) || '').trim();
+        const cleanServer = String(msg.serverUrl || (state.users[senderId] && state.users[senderId].ntfyServer) || 'https://ntfy.sh').trim();
+        sendNtfyPush({
+          topic: cleanTopic,
+          serverUrl: cleanServer,
+          title: '🔔 MVT CHAT · Kết nối ntfy thành công!',
+          message: 'iPhone của bạn sẽ nhận được tin nhắn, cuộc gọi & cảnh báo ngay cả khi đã thoát app!',
+          priority: 4,
+          tags: ['white_check_mark', 'bell'],
+        }).then((r) => {
+          try {
+            ws.send(JSON.stringify({ type: 'ntfy-test-result', ok: r.ok, error: r.error || null }));
+          } catch (_) {}
+        });
         return;
       }
 
@@ -409,13 +541,28 @@ function startEmbeddedServer(options = {}) {
         if (targetUserId) {
           sendToUser(senderId, payload);
           if (targetUserId !== senderId) sendToUser(targetUserId, payload);
+          notifyRecipientsViaNtfy([targetUserId], senderId, {
+            title: `🚨 CẢNH BÁO TỪ ${senderName.toUpperCase()}!`,
+            message: 'Có tin nhắn kìa! Bấm vào để mở MVT CHAT ngay!',
+            priority: 5,
+            tags: ['rotating_light'],
+          });
         } else {
           const room = state.rooms[roomId];
+          const members = (room && room.members && room.members.length > 0)
+            ? room.members
+            : Object.keys(state.users);
           if (room && room.members && room.members.length > 0) {
             for (const m of room.members) sendToUser(m, payload);
           } else {
             broadcast(payload);
           }
+          notifyRecipientsViaNtfy(members, senderId, {
+            title: `🚨 CẢNH BÁO TỪ ${senderName.toUpperCase()}!`,
+            message: 'Có tin nhắn kìa! Bấm vào để mở MVT CHAT ngay!',
+            priority: 5,
+            tags: ['rotating_light'],
+          });
         }
         return;
       }
@@ -432,11 +579,20 @@ function startEmbeddedServer(options = {}) {
       ) {
         const { targetUserId } = msg;
         if (!targetUserId) return;
+        const fromName = (state.users[senderId] && state.users[senderId].displayName) || senderId;
         const delivered = sendToUser(targetUserId, {
           ...msg,
           fromUserId: senderId,
-          fromName: (state.users[senderId] && state.users[senderId].displayName) || senderId,
+          fromName,
         });
+        if (type === 'call-invite') {
+          notifyRecipientsViaNtfy([targetUserId], senderId, {
+            title: `📞 ${fromName} đang gọi ${msg.withVideo ? 'Video' : 'Thoại'}...`,
+            message: 'Bấm vào để mở MVT CHAT nghe máy ngay!',
+            priority: 5,
+            tags: ['telephone_receiver'],
+          });
+        }
         if (!delivered && (type === 'call-invite' || type === 'p2p-offer-meta')) {
           ws.send(JSON.stringify({ type: 'peer-offline', targetUserId, originalType: type }));
         }

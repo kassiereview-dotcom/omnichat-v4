@@ -300,9 +300,10 @@
       </div>
 
       <div class="ios-segmented" id="studioTabs">
-        <button class="seg-btn active" data-tab="sounds">🎵 Nhạc chuông</button>
-        <button class="seg-btn" data-tab="wallpapers">🖼️ Hình nền</button>
-        <button class="seg-btn" data-tab="fonts">🔤 Font chữ</button>
+        <button class="seg-btn active" data-tab="sounds">🎵 Chuông</button>
+        <button class="seg-btn" data-tab="wallpapers">🖼️ Nền</button>
+        <button class="seg-btn" data-tab="fonts">🔤 Font</button>
+        <button class="seg-btn" data-tab="push">🔔 Báo iPhone</button>
       </div>
 
       <!-- Tab 1: Sounds -->
@@ -338,6 +339,37 @@
           <span>CHỌN PHÔNG CHỮ HIỂN THỊ</span>
         </div>
         <div id="fontList" class="ios-grouped-list"></div>
+      </div>
+
+      <!-- Tab 4: iPhone Background Push via ntfy -->
+      <div class="studio-pane hidden" id="studioPanePush">
+        <div class="studio-section-head">
+          <span>ĐẨY THÔNG BÁO RA IPHONE KHI THOÁT APP (NTFY)</span>
+        </div>
+        <div class="info-pill" style="margin-top:0; margin-bottom:12px;">
+          <strong>Cách bật trong 30 giây (Miễn phí 100%):</strong><br/>
+          1. Tải app <strong>ntfy</strong> miễn phí từ App Store trên iPhone.<br/>
+          2. Bấm <strong>Tạo mã bí mật</strong> bên dưới, copy mã đó rồi dán vào app <strong>ntfy</strong> (bấm <code>+</code> → Subscribe).<br/>
+          3. Bấm <strong>Lưu</strong> &amp; <strong>Gửi thử</strong>. Từ giờ dù vuốt thoát MVT CHAT hay khóa màn hình, tin nhắn, gọi đến &amp; nút <strong>🚨 Cảnh báo</strong> vẫn nổ chuông trên iPhone!
+        </div>
+
+        <label class="field-label">Tên kênh ntfy bí mật cho tài khoản này (viết liền không dấu)</label>
+        <div class="inline-input-row">
+          <input id="inputNtfyTopic" type="text" placeholder="Ví dụ: mvtchat-9k4x2p8a" />
+          <button id="btnGenNtfyTopic" class="btn-ghost" title="Tạo mã bí mật ngẫu nhiên">🎲 Tạo mã</button>
+          <button id="btnCopyNtfyTopic" class="btn-ghost" title="Copy tên kênh">📋</button>
+        </div>
+
+        <label class="mode-chip" style="margin-top:10px;">
+          <input id="chkNtfyAlways" type="checkbox" checked />
+          <span>Luôn đẩy sang ntfy (nhận ngay cả khi vừa khóa màn hình)</span>
+        </label>
+
+        <div class="action-bar" style="margin-top:12px;">
+          <button id="btnSaveNtfy" class="btn-primary">💾 Lưu kênh ntfy</button>
+          <button id="btnTestNtfy" class="btn-ghost">🔔 Gửi thử thông báo ngay</button>
+        </div>
+        <div id="ntfyStatusMsg" class="info-pill hidden"></div>
       </div>
 
       <div class="modal-actions">
