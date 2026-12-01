@@ -147,7 +147,7 @@ async function bootApp() {
     height: 820,
     minWidth: 980,
     minHeight: 640,
-    title: 'OmniChat — Nhắn tin E2EE, Gọi Video & Gửi File Không Giới Hạn',
+    title: 'MVT CHAT — Nhắn tin E2EE, Gọi Video & Gửi File Không Giới Hạn',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     backgroundColor: '#0b1120',
     autoHideMenuBar: true,
@@ -176,7 +176,7 @@ if (!gotTheLock) {
   app.whenReady().then(() =>
     bootApp().catch((err) => {
       console.error('[OmniChat] Boot error:', err);
-      dialog.showErrorBox('OmniChat — Lỗi khởi động', err && err.stack ? err.stack : String(err));
+      dialog.showErrorBox('MVT CHAT — Lỗi khởi động', err && err.stack ? err.stack : String(err));
       app.quit();
     })
   );

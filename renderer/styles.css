@@ -1,51 +1,55 @@
 :root,
 [data-theme="dark"] {
-  --bg-app: #0b1120;
-  --rail-bg: #0f172a;
-  --sidebar-bg: #111827;
-  --chat-bg: #0b1120;
-  --surface: #162033;
-  --surface-2: #1e293b;
-  --border: rgba(148, 163, 184, 0.16);
-  --text: #f1f5f9;
-  --muted: #94a3b8;
-  --primary: #3b82f6;
-  --primary-hover: #2563eb;
-  --accent: #6366f1;
-  --bubble-me: linear-gradient(135deg, #2563eb, #3b82f6);
+  --app-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --bg-app: #000000;
+  --rail-bg: #121216;
+  --sidebar-bg: #16161b;
+  --chat-bg: #0b1420;
+  --surface: #1c1c22;
+  --surface-2: #26262e;
+  --glass-bg: rgba(24, 24, 30, 0.78);
+  --border: rgba(255, 255, 255, 0.11);
+  --text: #f8fafc;
+  --muted: #98a2b3;
+  --primary: #0a84ff;
+  --primary-hover: #0070e0;
+  --accent: #5e5ce6;
+  --bubble-me: linear-gradient(135deg, #007aff, #0a84ff);
   --bubble-me-text: #ffffff;
-  --bubble-other: #1e293b;
-  --success: #10b981;
-  --danger: #ef4444;
-  --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  --bubble-other: rgba(34, 36, 46, 0.88);
+  --success: #30d158;
+  --danger: #ff453a;
+  --shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
 }
 
 [data-theme="light"] {
-  --bg-app: #f1f5f9;
-  --rail-bg: #005ae0;
+  --bg-app: #f2f2f7;
+  --rail-bg: #007aff;
   --sidebar-bg: #ffffff;
-  --chat-bg: #eef2f7;
+  --chat-bg: #e5ecf4;
   --surface: #ffffff;
-  --surface-2: #f8fafc;
-  --border: #e2e8f0;
-  --text: #0f172a;
-  --muted: #64748b;
-  --primary: #0068ff;
-  --primary-hover: #0052cc;
-  --accent: #4f46e5;
-  --bubble-me: linear-gradient(135deg, #0068ff, #2563eb);
+  --surface-2: #f2f2f7;
+  --glass-bg: rgba(255, 255, 255, 0.82);
+  --border: rgba(60, 60, 67, 0.14);
+  --text: #111827;
+  --muted: #6c6c70;
+  --primary: #007aff;
+  --primary-hover: #0062cc;
+  --accent: #5856d6;
+  --bubble-me: linear-gradient(135deg, #007aff, #34aadc);
   --bubble-me-text: #ffffff;
-  --bubble-other: #ffffff;
-  --success: #16a34a;
-  --danger: #dc2626;
-  --shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
+  --bubble-other: rgba(255, 255, 255, 0.94);
+  --success: #34c759;
+  --danger: #ff3b30;
+  --shadow: 0 20px 50px rgba(15, 23, 42, 0.16);
 }
 
 * {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: var(--app-font);
+  -webkit-tap-highlight-color: transparent;
 }
 
 html, body {
@@ -918,4 +922,555 @@ input[type="text"]:focus { border-color: var(--primary); }
     bottom: calc(20px + env(safe-area-inset-bottom));
     gap: 12px;
   }
+}
+
+/* =========================================================================
+   MVT CHAT — iOS Styling, Telegram Wallpapers, Emoji, Alert, Delete & Call UI
+   ========================================================================= */
+
+.sidebar-header-btns { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.btn-pill-soft {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  width: 34px;
+  height: 32px;
+  border-radius: 999px;
+  font-size: 15px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.btn-pill-soft:hover { filter: brightness(1.12); }
+
+/* Frosted iOS Glass Header & Composer */
+.chat-pane {
+  position: relative;
+  overflow: hidden;
+}
+.chat-pane > * { position: relative; z-index: 2; }
+.chat-header, .composer {
+  background: var(--glass-bg) !important;
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+}
+.ios-send-btn {
+  width: 38px;
+  height: 38px;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.ios-send-btn svg { width: 18px; height: 18px; }
+.alert-nudge-btn {
+  background: rgba(255, 69, 58, 0.16) !important;
+  border-color: rgba(255, 69, 58, 0.35) !important;
+}
+.alert-nudge-btn:hover { background: rgba(255, 69, 58, 0.32) !important; }
+
+/* Telegram-Style Patterned Wallpapers */
+.chat-pane::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-size: cover;
+  background-position: center;
+}
+.chat-pane::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0.14;
+  background-repeat: repeat;
+  background-size: 220px 220px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220' fill='none' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M25 32c0-7 6-12 14-12s14 5 14 12-6 12-14 12l-10 4 2-8c-4-2-6-5-6-8z'/%3E%3Ccircle cx='105' cy='35' r='11'/%3E%3Cpath d='M100 33h.01M110 33h.01M100 39c2.5 2.5 7.5 2.5 10 0'/%3E%3Cpath d='M170 25l6 12 13 2-9 9 2 13-12-6-12 6 2-13-9-9 13-2z'/%3E%3Cpath d='M35 110c-8-7-16 1-11 9 4 6 11 11 11 11s7-5 11-11c5-8-3-16-11-9z'/%3E%3Crect x='92' y='96' width='26' height='18' rx='4'/%3E%3Cpath d='M92 101l13 7 13-7'/%3E%3Cpath d='M172 105c0-8 14-8 14 0 0 7-7 12-7 12s-7-5-7-12z'/%3E%3Ccircle cx='179' cy='104' r='2.5'/%3E%3Cpath d='M32 178l20-8-8 20-3-9-9-3z'/%3E%3Cpath d='M102 186v-20l16-4v18'/%3E%3Ccircle cx='98' cy='186' r='4'/%3E%3Ccircle cx='114' cy='180' r='4'/%3E%3Cpath d='M165 178a14 14 0 1 0 24-10 11 11 0 1 1-14 14z'/%3E%3C/svg%3E");
+}
+.chat-pane[data-wallpaper="telegram_night"]::before {
+  background: radial-gradient(circle at 20% 20%, rgba(14, 165, 233, 0.25), transparent 45%),
+              radial-gradient(circle at 80% 80%, rgba(99, 102, 241, 0.25), transparent 50%),
+              linear-gradient(145deg, #09131f 0%, #10243a 48%, #0d324d 100%);
+}
+.chat-pane[data-wallpaper="telegram_classic"]::before {
+  background: radial-gradient(circle at 18% 18%, rgba(167, 243, 208, 0.28), transparent 45%),
+              radial-gradient(circle at 85% 78%, rgba(125, 211, 252, 0.26), transparent 50%),
+              linear-gradient(135deg, #1b3b4b 0%, #2f5d62 50%, #3d6b5e 100%);
+}
+.chat-pane[data-wallpaper="aurora_ios"]::before {
+  background: radial-gradient(circle at 15% 15%, rgba(56, 189, 248, 0.35), transparent 45%),
+              radial-gradient(circle at 85% 25%, rgba(168, 85, 247, 0.35), transparent 45%),
+              linear-gradient(160deg, #0b1026 0%, #1e1b4b 55%, #0c4a6e 100%);
+}
+.chat-pane[data-wallpaper="ocean_deep"]::before {
+  background: radial-gradient(circle at 75% 20%, rgba(34, 211, 238, 0.28), transparent 50%),
+              linear-gradient(150deg, #031926 0%, #0a4d68 55%, #088395 100%);
+}
+.chat-pane[data-wallpaper="sakura_sunset"]::before {
+  background: radial-gradient(circle at 20% 25%, rgba(251, 146, 60, 0.28), transparent 45%),
+              radial-gradient(circle at 80% 75%, rgba(236, 72, 153, 0.3), transparent 50%),
+              linear-gradient(145deg, #27093d 0%, #6b1448 52%, #9a3412 100%);
+}
+.chat-pane[data-wallpaper="emerald_forest"]::before {
+  background: radial-gradient(circle at 25% 80%, rgba(52, 211, 153, 0.25), transparent 45%),
+              linear-gradient(145deg, #041f18 0%, #064e3b 55%, #0f766e 100%);
+}
+.chat-pane[data-wallpaper="minimal_ios"]::before {
+  background: var(--chat-bg);
+}
+.chat-pane[data-wallpaper="minimal_ios"]::after {
+  opacity: 0;
+}
+.chat-pane[data-wallpaper="custom"]::before {
+  background-image: var(--custom-chat-bg);
+  background-size: cover;
+  background-position: center;
+  filter: brightness(0.76);
+}
+.chat-pane[data-wallpaper="custom"]::after {
+  opacity: 0;
+}
+
+/* Message Footer + Delete Button */
+.msg-bubble {
+  border-radius: 18px !important;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+}
+.msg-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+}
+.msg-row.me .msg-meta-row { justify-content: flex-end; }
+.msg-del-btn {
+  background: rgba(15, 23, 42, 0.45);
+  color: #f87171;
+  border: 1px solid rgba(248, 113, 113, 0.28);
+  border-radius: 999px;
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.msg-del-btn:hover {
+  background: rgba(239, 68, 68, 0.85);
+  color: #fff;
+}
+.btn-danger-sm {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-danger-sm:hover { background: var(--danger); color: #fff; }
+
+/* Floating Emoji Picker */
+.emoji-picker {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 12px;
+  width: min(350px, calc(100vw - 24px));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  z-index: 60;
+  overflow: hidden;
+  backdrop-filter: blur(20px);
+}
+.emoji-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  padding: 4px;
+  gap: 4px;
+}
+.emoji-tab-btn {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 7px 0;
+  border-radius: 10px;
+  font-size: 18px;
+  cursor: pointer;
+}
+.emoji-tab-btn.active { background: rgba(10, 132, 255, 0.22); }
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+  padding: 8px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+.emoji-item {
+  border: none;
+  background: transparent;
+  font-size: 23px;
+  padding: 5px 0;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: transform 0.1s;
+}
+.emoji-item:hover, .emoji-item:active {
+  background: var(--surface-2);
+  transform: scale(1.18);
+}
+
+/* iOS Dynamic Island Alert Banner + Screen Shake */
+.ios-alert-banner {
+  position: fixed;
+  top: calc(14px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(18, 18, 24, 0.92);
+  border: 1px solid rgba(255, 69, 58, 0.65);
+  box-shadow: 0 12px 36px rgba(255, 69, 58, 0.35);
+  color: #fff;
+  padding: 12px 20px;
+  border-radius: 999px;
+  min-width: 260px;
+  max-width: 92vw;
+  backdrop-filter: blur(18px);
+  animation: iosBannerDrop 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ios-alert-icon { font-size: 24px; animation: iosBellPulse 0.5s infinite alternate; }
+.ios-alert-title { font-weight: 700; font-size: 14px; color: #ff6961; }
+.ios-alert-sub { font-size: 12px; color: #e2e8f0; }
+
+@keyframes iosBannerDrop {
+  from { opacity: 0; transform: translate(-50%, -26px) scale(0.92); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+@keyframes iosBellPulse {
+  from { transform: rotate(-14deg) scale(1); }
+  to { transform: rotate(14deg) scale(1.15); }
+}
+@keyframes mvtShake {
+  0%, 100% { transform: translateX(0); }
+  15%, 45%, 75% { transform: translateX(-6px); }
+  30%, 60%, 90% { transform: translateX(6px); }
+}
+body.mvt-shake { animation: mvtShake 0.48s ease-in-out 2; }
+
+/* MVT Studio Modal (iOS Grouped Settings) */
+.studio-modal { max-width: 560px !important; }
+.ios-segmented {
+  display: flex;
+  background: var(--surface-2);
+  padding: 4px;
+  border-radius: 12px;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+.seg-btn {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 13px;
+  padding: 8px 6px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: all 0.16s;
+}
+.seg-btn.active {
+  background: var(--primary);
+  color: #fff;
+  box-shadow: 0 3px 10px rgba(10, 132, 255, 0.35);
+}
+.studio-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.5px;
+  margin-bottom: 8px;
+}
+.ios-grouped-list {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.group-divider {
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--primary);
+  background: rgba(10, 132, 255, 0.08);
+  border-bottom: 1px solid var(--border);
+}
+.sound-row, .font-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.sound-row:last-child, .font-row:last-child { border-bottom: none; }
+.sound-row.active, .font-row.active { background: rgba(10, 132, 255, 0.14); }
+.sound-row-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.sound-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.sound-row.active .sound-check,
+.font-row.active .sound-check {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.sound-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.btn-play-tone {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.btn-play-tone:hover { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+.wallpaper-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.wp-card {
+  position: relative;
+  height: 96px;
+  border-radius: 14px;
+  border: 2px solid transparent;
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-end;
+  padding: 8px;
+  transition: transform 0.15s;
+}
+.wp-card:hover { transform: scale(1.03); }
+.wp-card.active { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.35); }
+.wp-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+}
+
+/* =========================================================================
+   Gorgeous Fullscreen iOS Incoming Call Screen
+   ========================================================================= */
+.ios-call-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 350;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #060913;
+  overflow: hidden;
+}
+.ios-call-bg-glow {
+  position: absolute;
+  inset: -40%;
+  background:
+    radial-gradient(circle at 30% 25%, rgba(10, 132, 255, 0.55), transparent 45%),
+    radial-gradient(circle at 75% 30%, rgba(168, 85, 247, 0.5), transparent 45%),
+    radial-gradient(circle at 50% 80%, rgba(16, 185, 129, 0.42), transparent 50%);
+  filter: blur(55px);
+  animation: iosCallAura 8s ease-in-out infinite alternate;
+}
+@keyframes iosCallAura {
+  0% { transform: scale(1) rotate(0deg); }
+  100% { transform: scale(1.12) rotate(12deg); }
+}
+.ios-call-inner {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 420px;
+  height: 100%;
+  max-height: 760px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: calc(44px + env(safe-area-inset-top)) 24px calc(48px + env(safe-area-inset-bottom));
+  text-align: center;
+  color: #fff;
+}
+.ios-call-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.ios-call-badge {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+.ios-call-avatar-wrap {
+  position: relative;
+  width: 144px;
+  height: 144px;
+  margin: 14px 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ios-call-avatar {
+  position: relative;
+  z-index: 3;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #0a84ff, #5e5ce6, #bf5af2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 38px;
+  font-weight: 800;
+  color: #fff;
+  box-shadow: 0 12px 35px rgba(10, 132, 255, 0.55);
+  border: 3px solid rgba(255, 255, 255, 0.45);
+}
+.ios-ripple {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  animation: iosRipple 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+.ios-ripple.r2 { animation-delay: 0.8s; }
+.ios-ripple.r3 { animation-delay: 1.6s; }
+@keyframes iosRipple {
+  0% { transform: scale(1); opacity: 0.85; }
+  100% { transform: scale(1.95); opacity: 0; }
+}
+.ios-caller-name {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+.ios-caller-sub {
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.82);
+}
+.ios-wave-bars {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  margin-top: 4px;
+}
+.ios-wave-bars span {
+  width: 4px;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #60a5fa, #34d399);
+  animation: iosWave 0.9s ease-in-out infinite alternate;
+}
+.ios-wave-bars span:nth-child(2) { animation-delay: 0.12s; }
+.ios-wave-bars span:nth-child(3) { animation-delay: 0.24s; }
+.ios-wave-bars span:nth-child(4) { animation-delay: 0.36s; }
+.ios-wave-bars span:nth-child(5) { animation-delay: 0.24s; }
+.ios-wave-bars span:nth-child(6) { animation-delay: 0.12s; }
+@keyframes iosWave {
+  0% { height: 6px; opacity: 0.55; }
+  100% { height: 26px; opacity: 1; }
+}
+.ios-ringtone-pill {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 6px 14px;
+  border-radius: 999px;
+  backdrop-filter: blur(10px);
+}
+.ios-call-actions {
+  width: 100%;
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  padding: 0 18px;
+}
+.ios-call-btn-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.9);
+}
+.ios-circle-btn {
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  border: none;
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.ios-circle-btn svg { width: 32px; height: 32px; }
+.ios-circle-btn.decline {
+  background: linear-gradient(135deg, #ff3b30, #dc2626);
+  box-shadow: 0 10px 28px rgba(255, 59, 48, 0.45);
+}
+.ios-circle-btn.accept {
+  background: linear-gradient(135deg, #30d158, #16a34a);
+  box-shadow: 0 10px 28px rgba(48, 209, 88, 0.5);
+  animation: iosAcceptBounce 1.4s ease-in-out infinite;
+}
+.ios-circle-btn:active { transform: scale(0.92); }
+@keyframes iosAcceptBounce {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
 }

@@ -7,6 +7,9 @@
   // Restore theme preference (default dark)
   const savedTheme = localStorage.getItem('omnichat_theme') || 'dark';
   document.documentElement.setAttribute('data-theme', savedTheme);
+  if (window.MVTStudio && window.MVTStudio.appearance) {
+    window.MVTStudio.appearance.init();
+  }
 
   const defaultOrigin =
     window.location && /^https?:/.test(window.location.protocol)
@@ -145,20 +148,33 @@
     },
   });
 
+  let isPreviewingIncoming = false;
+
   const callMgr = new window.OmniCall.CallManager({
     getIceServers: () => appState.iceServers,
     sendSignal: sendWs,
     onCallStateChange: (st) => {
+      const audio = window.MVTStudio && window.MVTStudio.audio;
       if (st.status === 'incoming') {
-        document.getElementById('incomingCallTitle').textContent = `${st.peerName} đang gọi...`;
-        document.getElementById('incomingCallSub').textContent = st.withVideo ? 'Cuộc gọi Video (WebRTC)' : 'Cuộc gọi Thoại (WebRTC)';
+        isPreviewingIncoming = false;
+        const avatarEl = document.getElementById('incomingCallAvatar');
+        if (avatarEl) avatarEl.textContent = initials(st.peerName || 'MV');
+        document.getElementById('incomingCallTitle').textContent = st.peerName || 'Cuộc gọi đến';
+        document.getElementById('incomingCallSub').textContent = st.withVideo
+          ? 'Cuộc gọi Video HD · MVT CHAT'
+          : 'Cuộc gọi Thoại E2EE · MVT CHAT';
+        const pill = document.getElementById('incomingRingtonePill');
+        if (pill && audio) pill.textContent = '🎵 ' + audio.getRingtoneObj().name;
         incomingCallModal.classList.remove('hidden');
+        if (audio) audio.startRingtone();
       } else if (st.status === 'calling' || st.status === 'active') {
+        if (audio) audio.stopRingtone();
         incomingCallModal.classList.add('hidden');
         document.getElementById('callPeerLabel').textContent =
           st.status === 'calling' ? `Đang gọi ${st.peerName}...` : `Đang trò chuyện với ${st.peerName}`;
         callOverlay.classList.remove('hidden');
       } else {
+        if (audio) audio.stopRingtone();
         incomingCallModal.classList.add('hidden');
         callOverlay.classList.add('hidden');
         document.getElementById('callTimer').textContent = '00:00';
@@ -202,7 +218,7 @@
       loginError.textContent = 'Không kết nối được tới máy chủ: ' + err.message;
       loginError.classList.remove('hidden');
       btnConnect.disabled = false;
-      btnConnect.textContent = 'Vào OmniChat ngay';
+      btnConnect.textContent = 'Vào MVT CHAT ngay';
     }
   }
 
@@ -248,6 +264,18 @@
       } else if (msg.type === 'chat-message') {
         const dec = await decryptMessageRecord(msg.message);
         appendRoomMessage(dec.roomId, dec);
+        if (dec.senderId !== appState.userId && window.MVTStudio && window.MVTStudio.audio) {
+          window.MVTStudio.audio.playMessageTone();
+        }
+      } else if (msg.type === 'message-deleted') {
+        const list = appState.messagesByRoom.get(msg.roomId);
+        if (Array.isArray(list)) {
+          const next = list.filter((m) => m.id !== msg.messageId);
+          appState.messagesByRoom.set(msg.roomId, next);
+          if (appState.activeRoom && appState.activeRoom.roomId === msg.roomId) renderMessages();
+        }
+      } else if (msg.type === 'nudge-alert') {
+        triggerIncomingAlertBanner(msg.fromName || msg.fromUserId || 'Ai đó');
       } else if (msg.type === 'signal' && msg.channel === 'p2p-file') {
         const sender = findUser(msg.fromUserId);
         await transferMgr.handleP2PSignal(msg, sender ? sender.publicKeyJwk : null);
@@ -418,23 +446,54 @@
       const bubble = document.createElement('div');
       bubble.className = 'msg-bubble';
       if ((m.kind === 'server-file' || m.kind === 'p2p-file') && m.attachment) {
-        bubble.appendChild(buildFileCard(m.attachment));
+        bubble.appendChild(buildFileCard(m.attachment, m));
       } else {
         bubble.textContent = m.plainText || '';
       }
       row.appendChild(bubble);
 
+      const metaRow = document.createElement('div');
+      metaRow.className = 'msg-meta-row';
       const timeEl = document.createElement('div');
       timeEl.className = 'msg-time';
       const d = new Date(m.timestamp || Date.now());
       timeEl.textContent = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} · ${m.e2ee ? 'E2EE' : ''}`;
-      row.appendChild(timeEl);
+      metaRow.appendChild(timeEl);
+
+      if (m.id) {
+        const delBtn = document.createElement('button');
+        delBtn.className = 'msg-del-btn';
+        delBtn.title = 'Xóa tin nhắn / tệp này';
+        delBtn.textContent = '🗑️ Xóa';
+        delBtn.onclick = () => requestDeleteMessage(m);
+        metaRow.appendChild(delBtn);
+      }
+
+      row.appendChild(metaRow);
       messageList.appendChild(row);
     }
     messageList.scrollTop = messageList.scrollHeight;
   }
 
-  function buildFileCard(att) {
+  function requestDeleteMessage(msgObj) {
+    if (!appState.activeRoom || !msgObj) return;
+    const isFile = !!(msgObj.attachment && msgObj.attachment.fileName);
+    const label = isFile ? `tệp "${msgObj.attachment.fileName}"` : 'tin nhắn này';
+    if (!confirm(`Bạn muốn xóa ${label} cho mọi người?`)) return;
+
+    const roomId = appState.activeRoom.roomId;
+    if (msgObj.id && !String(msgObj.id).startsWith('p2p_')) {
+      sendWs({ type: 'delete-message', roomId, messageId: msgObj.id });
+    }
+    // Optimistically remove local copy (also removes P2P-only cards)
+    const list = appState.messagesByRoom.get(roomId);
+    if (Array.isArray(list)) {
+      appState.messagesByRoom.set(roomId, list.filter((x) => x.id !== msgObj.id));
+      renderMessages();
+    }
+  }
+
+  function buildFileCard(att, msgObj) {
     const card = document.createElement('div');
     card.className = 'file-card';
     const isVideo = (att.mimeType || '').startsWith('video/');
@@ -502,6 +561,13 @@
       a.style.textDecoration = 'none';
       a.textContent = 'Lưu tệp';
       actions.appendChild(a);
+    }
+    if (msgObj && msgObj.id) {
+      const btnDelFile = document.createElement('button');
+      btnDelFile.className = 'btn-danger-sm';
+      btnDelFile.textContent = '🗑️ Xóa tệp';
+      btnDelFile.onclick = () => requestDeleteMessage(msgObj);
+      actions.appendChild(btnDelFile);
     }
     card.appendChild(actions);
     return card;
@@ -908,8 +974,24 @@
       appShell.classList.remove('mobile-chat-open');
     });
   }
-  document.getElementById('btnAcceptCall').addEventListener('click', () => callMgr.acceptIncomingCall());
-  document.getElementById('btnRejectCall').addEventListener('click', () => callMgr.rejectIncomingCall());
+  document.getElementById('btnAcceptCall').addEventListener('click', () => {
+    if (isPreviewingIncoming) {
+      isPreviewingIncoming = false;
+      if (window.MVTStudio && window.MVTStudio.audio) window.MVTStudio.audio.stopRingtone();
+      incomingCallModal.classList.add('hidden');
+      return;
+    }
+    callMgr.acceptIncomingCall();
+  });
+  document.getElementById('btnRejectCall').addEventListener('click', () => {
+    if (isPreviewingIncoming) {
+      isPreviewingIncoming = false;
+      if (window.MVTStudio && window.MVTStudio.audio) window.MVTStudio.audio.stopRingtone();
+      incomingCallModal.classList.add('hidden');
+      return;
+    }
+    callMgr.rejectIncomingCall();
+  });
   document.getElementById('btnEndCall').addEventListener('click', () => callMgr.endCall(true));
   document.getElementById('btnToggleMic').addEventListener('click', (e) => {
     e.currentTarget.classList.toggle('off', !callMgr.toggleMic());
@@ -919,11 +1001,302 @@
   });
   document.getElementById('btnShareScreen').addEventListener('click', () => callMgr.shareScreen());
 
+  // =========================================================================
+  // Alert / Nudge Button (#5 Sound) + Dynamic Island Toast + Screen Shake
+  // =========================================================================
+  let alertToastTimer = null;
+  function triggerIncomingAlertBanner(fromName) {
+    if (window.MVTStudio && window.MVTStudio.audio) {
+      window.MVTStudio.audio.playAlertTone();
+    }
+    const banner = document.getElementById('alertToastBanner');
+    const titleEl = document.getElementById('alertToastTitle');
+    const subEl = document.getElementById('alertToastSub');
+    if (titleEl) titleEl.textContent = `🚨 Cảnh báo từ ${fromName}!`;
+    if (subEl) subEl.textContent = 'Có tin nhắn quan trọng đang chờ bạn!';
+    if (banner) {
+      banner.classList.remove('hidden');
+      if (alertToastTimer) clearTimeout(alertToastTimer);
+      alertToastTimer = setTimeout(() => banner.classList.add('hidden'), 3800);
+    }
+    document.body.classList.remove('mvt-shake');
+    void document.body.offsetWidth;
+    document.body.classList.add('mvt-shake');
+    setTimeout(() => document.body.classList.remove('mvt-shake'), 1100);
+  }
+
+  const btnAlertNudge = document.getElementById('btnAlertNudge');
+  if (btnAlertNudge) {
+    btnAlertNudge.addEventListener('click', () => {
+      if (!appState.activeRoom) return;
+      sendWs({
+        type: 'nudge-alert',
+        roomId: appState.activeRoom.roomId,
+        targetUserId: appState.activeRoom.peerUserId || null,
+      });
+    });
+  }
+
+  // =========================================================================
+  // Emoji Picker (Smile Icon)
+  // =========================================================================
+  const btnEmoji = document.getElementById('btnEmoji');
+  const emojiPicker = document.getElementById('emojiPicker');
+  const emojiTabs = document.getElementById('emojiTabs');
+  const emojiGrid = document.getElementById('emojiGrid');
+  let activeEmojiCat = 0;
+
+  function renderEmojiPicker() {
+    if (!window.MVTStudio || !emojiTabs || !emojiGrid) return;
+    const cats = window.MVTStudio.EMOJI_CATEGORIES;
+    emojiTabs.innerHTML = '';
+    cats.forEach((cat, i) => {
+      const b = document.createElement('button');
+      b.className = 'emoji-tab-btn' + (i === activeEmojiCat ? ' active' : '');
+      b.textContent = cat.label;
+      b.title = cat.title;
+      b.onclick = (e) => {
+        e.stopPropagation();
+        activeEmojiCat = i;
+        renderEmojiPicker();
+      };
+      emojiTabs.appendChild(b);
+    });
+    emojiGrid.innerHTML = '';
+    (cats[activeEmojiCat].items || []).forEach((em) => {
+      const btn = document.createElement('button');
+      btn.className = 'emoji-item';
+      btn.textContent = em;
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const start = messageInput.selectionStart ?? messageInput.value.length;
+        const end = messageInput.selectionEnd ?? messageInput.value.length;
+        messageInput.value = messageInput.value.slice(0, start) + em + messageInput.value.slice(end);
+        messageInput.focus();
+        const pos = start + em.length;
+        try { messageInput.setSelectionRange(pos, pos); } catch (_) {}
+      };
+      emojiGrid.appendChild(btn);
+    });
+  }
+
+  if (btnEmoji && emojiPicker) {
+    renderEmojiPicker();
+    btnEmoji.addEventListener('click', (e) => {
+      e.stopPropagation();
+      emojiPicker.classList.toggle('hidden');
+    });
+    document.addEventListener('click', (e) => {
+      if (!emojiPicker.classList.contains('hidden') && !emojiPicker.contains(e.target) && e.target !== btnEmoji) {
+        emojiPicker.classList.add('hidden');
+      }
+    });
+  }
+
+  // =========================================================================
+  // MVT Studio Modal (Ringtones, Message Tones, Telegram Wallpapers & Fonts)
+  // =========================================================================
+  const studioModal = document.getElementById('studioModal');
+  const ringtoneList = document.getElementById('ringtoneList');
+  const msgToneList = document.getElementById('msgToneList');
+  const wallpaperGrid = document.getElementById('wallpaperGrid');
+  const fontList = document.getElementById('fontList');
+
+  function renderStudioModal() {
+    if (!window.MVTStudio) return;
+    const { RINGTONES, MESSAGE_TONES, WALLPAPERS, FONTS, audio, appearance } = window.MVTStudio;
+
+    // 1. Ringtones grouped
+    if (ringtoneList) {
+      ringtoneList.innerHTML = '';
+      const currentRing = audio.getSelectedRingtoneId();
+      let lastGroup = '';
+      RINGTONES.forEach((r) => {
+        if (r.group !== lastGroup) {
+          lastGroup = r.group;
+          const div = document.createElement('div');
+          div.className = 'group-divider';
+          div.textContent = r.group;
+          ringtoneList.appendChild(div);
+        }
+        const row = document.createElement('div');
+        row.className = 'sound-row' + (r.id === currentRing ? ' active' : '');
+        row.innerHTML = `
+          <div class="sound-row-left">
+            <span class="sound-check">${r.id === currentRing ? '✓' : ''}</span>
+            <span class="sound-name">${escapeHtml(r.name)}</span>
+          </div>
+          <button class="btn-play-tone">▶ Nghe</button>`;
+        row.onclick = () => {
+          audio.setSelectedRingtoneId(r.id);
+          renderStudioModal();
+        };
+        row.querySelector('.btn-play-tone').onclick = (e) => {
+          e.stopPropagation();
+          audio.setSelectedRingtoneId(r.id);
+          audio.previewSound(r.src);
+          renderStudioModal();
+        };
+        ringtoneList.appendChild(row);
+      });
+    }
+
+    // 2. Message Tones
+    if (msgToneList) {
+      msgToneList.innerHTML = '';
+      const currentMsg = audio.getSelectedMsgToneId();
+      MESSAGE_TONES.forEach((m) => {
+        const row = document.createElement('div');
+        row.className = 'sound-row' + (m.id === currentMsg ? ' active' : '');
+        row.innerHTML = `
+          <div class="sound-row-left">
+            <span class="sound-check">${m.id === currentMsg ? '✓' : ''}</span>
+            <span class="sound-name">${escapeHtml(m.name)}</span>
+          </div>
+          <button class="btn-play-tone">▶ Nghe</button>`;
+        row.onclick = () => {
+          audio.setSelectedMsgToneId(m.id);
+          renderStudioModal();
+        };
+        row.querySelector('.btn-play-tone').onclick = (e) => {
+          e.stopPropagation();
+          audio.setSelectedMsgToneId(m.id);
+          audio.previewSound(m.src);
+          renderStudioModal();
+        };
+        msgToneList.appendChild(row);
+      });
+    }
+
+    // 3. Telegram Wallpapers
+    if (wallpaperGrid) {
+      wallpaperGrid.innerHTML = '';
+      const curWp = appearance.getWallpaperId();
+      WALLPAPERS.forEach((wp) => {
+        const card = document.createElement('div');
+        card.className = 'wp-card' + (curWp === wp.id ? ' active' : '');
+        card.style.background = wp.preview;
+        card.innerHTML = `<span class="wp-label">${escapeHtml(wp.name)}</span>`;
+        card.onclick = () => {
+          appearance.applyWallpaper(wp.id);
+          renderStudioModal();
+        };
+        wallpaperGrid.appendChild(card);
+      });
+      const customImg = appearance.getCustomWallpaper();
+      if (customImg) {
+        const card = document.createElement('div');
+        card.className = 'wp-card' + (curWp === 'custom' ? ' active' : '');
+        card.style.backgroundImage = `url("${customImg}")`;
+        card.style.backgroundSize = 'cover';
+        card.style.backgroundPosition = 'center';
+        card.innerHTML = `<span class="wp-label">Ảnh của bạn</span>`;
+        card.onclick = () => {
+          appearance.applyWallpaper('custom');
+          renderStudioModal();
+        };
+        wallpaperGrid.appendChild(card);
+      }
+    }
+
+    // 4. Fonts
+    if (fontList) {
+      fontList.innerHTML = '';
+      const curFont = appearance.getFontId();
+      FONTS.forEach((f) => {
+        const row = document.createElement('div');
+        row.className = 'font-row' + (curFont === f.id ? ' active' : '');
+        row.innerHTML = `
+          <div class="sound-row-left">
+            <span class="sound-check">${curFont === f.id ? '✓' : ''}</span>
+            <span class="sound-name" style="font-family:${escapeHtml(f.family)}">${escapeHtml(f.name)} — Xin chào MVT CHAT!</span>
+          </div>`;
+        row.onclick = () => {
+          appearance.applyFont(f.id);
+          renderStudioModal();
+        };
+        fontList.appendChild(row);
+      });
+    }
+  }
+
+  function openStudioModal() {
+    renderStudioModal();
+    if (studioModal) studioModal.classList.remove('hidden');
+  }
+  function closeStudioModal() {
+    if (window.MVTStudio && window.MVTStudio.audio) window.MVTStudio.audio.stopPreview();
+    if (studioModal) studioModal.classList.add('hidden');
+  }
+
+  const navStudio = document.getElementById('navStudio');
+  const btnOpenStudioTop = document.getElementById('btnOpenStudioTop');
+  const btnCloseStudio = document.getElementById('btnCloseStudio');
+  const btnCloseStudioX = document.getElementById('btnCloseStudioX');
+  if (navStudio) navStudio.addEventListener('click', openStudioModal);
+  if (btnOpenStudioTop) btnOpenStudioTop.addEventListener('click', openStudioModal);
+  if (btnCloseStudio) btnCloseStudio.addEventListener('click', closeStudioModal);
+  if (btnCloseStudioX) btnCloseStudioX.addEventListener('click', closeStudioModal);
+
+  const studioTabs = document.getElementById('studioTabs');
+  if (studioTabs) {
+    studioTabs.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        studioTabs.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const tab = btn.getAttribute('data-tab');
+        document.getElementById('studioPaneSounds').classList.toggle('hidden', tab !== 'sounds');
+        document.getElementById('studioPaneWallpapers').classList.toggle('hidden', tab !== 'wallpapers');
+        document.getElementById('studioPaneFonts').classList.toggle('hidden', tab !== 'fonts');
+      });
+    });
+  }
+
+  const btnPreviewAlertSound = document.getElementById('btnPreviewAlertSound');
+  if (btnPreviewAlertSound) {
+    btnPreviewAlertSound.addEventListener('click', () => {
+      triggerIncomingAlertBanner(appState.displayName || 'MVT CHAT');
+    });
+  }
+
+  const btnPreviewIncomingUI = document.getElementById('btnPreviewIncomingUI');
+  if (btnPreviewIncomingUI) {
+    btnPreviewIncomingUI.addEventListener('click', () => {
+      closeStudioModal();
+      isPreviewingIncoming = true;
+      const audio = window.MVTStudio && window.MVTStudio.audio;
+      const avatarEl = document.getElementById('incomingCallAvatar');
+      if (avatarEl) avatarEl.textContent = 'MV';
+      document.getElementById('incomingCallTitle').textContent = 'MVT CHAT (Xem thử)';
+      document.getElementById('incomingCallSub').textContent = 'Cuộc gọi Video HD · MVT CHAT';
+      const pill = document.getElementById('incomingRingtonePill');
+      if (pill && audio) pill.textContent = '🎵 ' + audio.getRingtoneObj().name;
+      incomingCallModal.classList.remove('hidden');
+      if (audio) audio.startRingtone();
+    });
+  }
+
+  const inputCustomWallpaper = document.getElementById('inputCustomWallpaper');
+  if (inputCustomWallpaper) {
+    inputCustomWallpaper.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string' && window.MVTStudio) {
+          window.MVTStudio.appearance.setCustomWallpaper(reader.result);
+          renderStudioModal();
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   document.getElementById('navLogout').addEventListener('click', () => {
     if (appState.ws) appState.ws.close();
     appShell.classList.add('hidden');
     loginModal.classList.remove('hidden');
     btnConnect.disabled = false;
-    btnConnect.textContent = 'Vào OmniChat ngay';
+    btnConnect.textContent = 'Vào MVT CHAT ngay';
   });
 })();

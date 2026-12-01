@@ -1,7 +1,7 @@
 {
   "name": "omnichat-pro",
   "version": "4.1.0",
-  "description": "OmniChat v4.0 Windows Desktop — Tự động cài đặt công cụ, Giao diện hiện đại, E2EE, Gọi Video & Gửi File Không Giới Hạn",
+  "description": "MVT CHAT — Giao diện iOS hiện đại, E2EE, Gọi Video, Nhạc chuông tùy chọn & Gửi File Không Giới Hạn",
   "main": "main.js",
   "scripts": {
     "ensure-electron": "node scripts/ensure-electron.js",
@@ -15,8 +15,8 @@
     "electron-builder": "latest"
   },
   "build": {
-    "appId": "com.omnichat.pro",
-    "productName": "OmniChat",
+    "appId": "com.mvtchat.app",
+    "productName": "MVT CHAT",
     "directories": {
       "output": "dist"
     },
@@ -40,7 +40,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "runAfterFinish": true,
-      "shortcutName": "OmniChat"
+      "shortcutName": "MVT CHAT"
     }
   },
   "allowScripts": {

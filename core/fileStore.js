@@ -238,6 +238,17 @@ class FileStore {
     return path.join(this.filesDir, rec.storedName);
   }
 
+  async deleteFile(fileId) {
+    if (!fileId || !this.filesIndex[fileId]) return false;
+    const filePath = this.getFilePath(fileId);
+    delete this.filesIndex[fileId];
+    await this._saveIndex().catch(() => {});
+    if (filePath) {
+      await fsp.unlink(filePath).catch(() => {});
+    }
+    return true;
+  }
+
   streamFile(fileId, req, res) {
     const rec = this.getFileRecord(fileId);
     if (!rec) {

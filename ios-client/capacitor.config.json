@@ -1,11 +1,11 @@
 {
-  "appId": "com.omnichat.pro",
-  "appName": "OmniChat",
+  "appId": "com.mvtchat.app",
+  "appName": "MVT CHAT",
   "webDir": "www",
   "server": {
     "androidScheme": "https"
   },
   "ios": {
-    "contentInset": "automatic"
+    "contentInset": "never"
   }
 }

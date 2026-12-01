@@ -31,6 +31,12 @@ const MIME_MAP = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
 };
 
 function startEmbeddedServer(options = {}) {
@@ -355,6 +361,60 @@ function startEmbeddedServer(options = {}) {
             for (const m of room.members) sendToUser(m, { type: 'chat-message', message: record });
           } else {
             broadcast({ type: 'chat-message', message: record });
+          }
+        }
+        return;
+      }
+
+      if (type === 'delete-message') {
+        const roomId = String(msg.roomId || '');
+        const messageId = String(msg.messageId || '');
+        if (!roomId || !messageId) return;
+        const list = state.messages[roomId];
+        if (!Array.isArray(list)) return;
+        const idx = list.findIndex((m) => m.id === messageId);
+        if (idx === -1) return;
+        const removed = list.splice(idx, 1)[0];
+        if (removed && removed.attachment && removed.attachment.fileId) {
+          fileStore.deleteFile(removed.attachment.fileId).catch(() => {});
+        }
+        scheduleSaveState();
+
+        const payload = { type: 'message-deleted', roomId, messageId, deletedBy: senderId };
+        if (removed && removed.targetUserId) {
+          sendToUser(removed.senderId, payload);
+          if (removed.targetUserId !== removed.senderId) sendToUser(removed.targetUserId, payload);
+        } else {
+          const room = state.rooms[roomId];
+          if (room && room.members && room.members.length > 0) {
+            for (const m of room.members) sendToUser(m, payload);
+          } else {
+            broadcast(payload);
+          }
+        }
+        return;
+      }
+
+      if (type === 'nudge-alert') {
+        const roomId = String(msg.roomId || '');
+        const targetUserId = msg.targetUserId || null;
+        const senderName = (state.users[senderId] && state.users[senderId].displayName) || senderId;
+        const payload = {
+          type: 'nudge-alert',
+          roomId,
+          fromUserId: senderId,
+          fromName: senderName,
+          timestamp: Date.now(),
+        };
+        if (targetUserId) {
+          sendToUser(senderId, payload);
+          if (targetUserId !== senderId) sendToUser(targetUserId, payload);
+        } else {
+          const room = state.rooms[roomId];
+          if (room && room.members && room.members.length > 0) {
+            for (const m of room.members) sendToUser(m, payload);
+          } else {
+            broadcast(payload);
           }
         }
         return;

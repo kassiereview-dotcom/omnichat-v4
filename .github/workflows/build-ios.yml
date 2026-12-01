@@ -1,4 +1,4 @@
-name: Build OmniChat iOS (.ipa)
+name: Build MVT CHAT iOS (.ipa)
 
 on:
   push:
@@ -34,12 +34,12 @@ jobs:
         working-directory: ios-client/ios/App/App
         run: |
           PLIST="Info.plist"
-          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'OmniChat cần quyền Camera để gọi video.'" "$PLIST" || \
-            /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription 'OmniChat cần quyền Camera để gọi video.'" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'OmniChat cần quyền Micro để gọi thoại và video.'" "$PLIST" || \
-            /usr/libexec/PlistBuddy -c "Set :NSMicrophoneUsageDescription 'OmniChat cần quyền Micro để gọi thoại và video.'" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'OmniChat cần truy cập mạng nội bộ để kết nối server LAN.'" "$PLIST" || \
-            /usr/libexec/PlistBuddy -c "Set :NSLocalNetworkUsageDescription 'OmniChat cần truy cập mạng nội bộ để kết nối server LAN.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'MVT CHAT cần quyền Camera để gọi video.'" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription 'MVT CHAT cần quyền Camera để gọi video.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'MVT CHAT cần quyền Micro để gọi thoại và video.'" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :NSMicrophoneUsageDescription 'MVT CHAT cần quyền Micro để gọi thoại và video.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'MVT CHAT cần truy cập mạng nội bộ để kết nối server LAN.'" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :NSLocalNetworkUsageDescription 'MVT CHAT cần truy cập mạng nội bộ để kết nối server LAN.'" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST" || true
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST" || \
             /usr/libexec/PlistBuddy -c "Set :NSAppTransportSecurity:NSAllowsArbitraryLoads true" "$PLIST"
@@ -52,22 +52,22 @@ jobs:
             -scheme App \
             -configuration Release \
             -sdk iphoneos \
-            -archivePath ../../build/OmniChat.xcarchive \
+            -archivePath ../../build/MVTCHAT.xcarchive \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             archive
 
-      - name: Package OmniChat-iOS.ipa
+      - name: Package MVT-CHAT-iOS.ipa
         working-directory: ios-client/build
         run: |
           mkdir -p Payload
-          cp -R OmniChat.xcarchive/Products/Applications/App.app Payload/
-          zip -r OmniChat-iOS.ipa Payload
+          cp -R MVTCHAT.xcarchive/Products/Applications/App.app Payload/
+          zip -r MVT-CHAT-iOS.ipa Payload
 
-      - name: Upload OmniChat-iOS.ipa artifact
+      - name: Upload MVT-CHAT-iOS.ipa artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OmniChat-iOS-ipa
-          path: ios-client/build/OmniChat-iOS.ipa
+          name: MVT-CHAT-iOS-ipa
+          path: ios-client/build/MVT-CHAT-iOS.ipa
           retention-days: 30
