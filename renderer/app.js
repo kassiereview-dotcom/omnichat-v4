@@ -111,10 +111,30 @@
   function findUser(userId) {
     return appState.users.find((u) => u.userId === userId) || null;
   }
+  const pendingWsMessages = [];
+  function showOsNotification(title, body) {
+    try {
+      if (!('Notification' in window)) return;
+      if (Notification.permission === 'granted') {
+        const n = new Notification(title, { body });
+        n.onclick = () => { try { window.focus(); } catch (_) {} };
+      } else if (Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+    } catch (_) {}
+  }
+
   function sendWs(payload) {
     if (appState.ws && appState.ws.readyState === WebSocket.OPEN) {
       appState.ws.send(JSON.stringify(payload));
+      return true;
     }
+    if (payload && (payload.type === 'chat-message' || payload.type === 'nudge-alert')) {
+      pendingWsMessages.push(payload);
+      ensureLiveConnection();
+      return true;
+    }
+    return false;
   }
   function escapeHtml(str) {
     return String(str || '')
@@ -212,6 +232,7 @@
       localStorage.setItem('omnichat_display_name', displayName);
       localStorage.setItem('omnichat_user_id', userId);
       localStorage.setItem('omnichat_server_url', serverUrl);
+      localStorage.setItem('mvt_auto_login', '1');
 
       openWebSocket(publicKeyJwk);
     } catch (err) {
@@ -222,7 +243,49 @@
     }
   }
 
+  let reconnectTimer = null;
+  let lastPongAt = Date.now();
+  let pongWatchTimer = null;
+
+  function ensureLiveConnection() {
+    if (!appState.userId || appShell.classList.contains('hidden')) return;
+    if (!appState.ws || appState.ws.readyState === WebSocket.CLOSED || appState.ws.readyState === WebSocket.CLOSING) {
+      openWebSocket(cryptoMgr.publicKeyJwk);
+      return;
+    }
+    if (appState.ws.readyState === WebSocket.OPEN) {
+      const sentAt = Date.now();
+      sendWs({ type: 'ping-check' });
+      if (appState.activeRoom) {
+        sendWs({ type: 'get-history', roomId: appState.activeRoom.roomId });
+      }
+      if (pongWatchTimer) clearTimeout(pongWatchTimer);
+      pongWatchTimer = setTimeout(() => {
+        if (lastPongAt < sentAt && appState.ws) {
+          try { appState.ws.close(); } catch (_) {}
+          openWebSocket(cryptoMgr.publicKeyJwk);
+        }
+      }, 2500);
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') ensureLiveConnection();
+  });
+  window.addEventListener('focus', ensureLiveConnection);
+  window.addEventListener('online', ensureLiveConnection);
+  setInterval(() => {
+    if (document.visibilityState === 'visible') ensureLiveConnection();
+  }, 12000);
+
   function openWebSocket(publicKeyJwk) {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (appState.ws && (appState.ws.readyState === WebSocket.OPEN || appState.ws.readyState === WebSocket.CONNECTING)) {
+      try { appState.ws.close(); } catch (_) {}
+    }
     const wsUrl = appState.serverUrl.replace(/^http/i, 'ws');
     const ws = new WebSocket(wsUrl);
     appState.ws = ws;
@@ -261,7 +324,23 @@
         loginModal.classList.add('hidden');
         appShell.classList.remove('hidden');
         renderSidebar();
-        if (!appState.activeRoom && appState.rooms.length > 0) selectGroupRoom(appState.rooms[0], false);
+        if (!appState.activeRoom && appState.rooms.length > 0) {
+          selectGroupRoom(appState.rooms[0], false);
+        } else if (appState.activeRoom) {
+          sendWs({ type: 'get-history', roomId: appState.activeRoom.roomId });
+        }
+        // Flush any messages queued while reconnecting
+        while (pendingWsMessages.length > 0 && appState.ws && appState.ws.readyState === WebSocket.OPEN) {
+          appState.ws.send(JSON.stringify(pendingWsMessages.shift()));
+        }
+        // Ask desktop OS notification permission once logged in
+        try {
+          if ('Notification' in window && Notification.permission === 'default') {
+            Notification.requestPermission().catch(() => {});
+          }
+        } catch (_) {}
+      } else if (msg.type === 'pong-check') {
+        lastPongAt = Date.now();
       } else if (msg.type === 'users-update') {
         appState.users = msg.users || [];
         renderSidebar();
@@ -278,8 +357,13 @@
       } else if (msg.type === 'chat-message') {
         const dec = await decryptMessageRecord(msg.message);
         appendRoomMessage(dec.roomId, dec);
-        if (dec.senderId !== appState.userId && window.MVTStudio && window.MVTStudio.audio) {
-          window.MVTStudio.audio.playMessageTone();
+        if (dec.senderId !== appState.userId) {
+          if (window.MVTStudio && window.MVTStudio.audio) {
+            window.MVTStudio.audio.playMessageTone();
+          }
+          if (document.hidden) {
+            showOsNotification(`💬 ${dec.senderName || dec.senderId} · MVT CHAT`, dec.plainText || 'Bạn có tin nhắn / tệp mới');
+          }
         }
       } else if (msg.type === 'message-deleted') {
         const list = appState.messagesByRoom.get(msg.roomId);
@@ -290,6 +374,9 @@
         }
       } else if (msg.type === 'nudge-alert') {
         triggerIncomingAlertBanner(msg.fromName || msg.fromUserId || 'Ai đó');
+        if (document.hidden && msg.fromUserId !== appState.userId) {
+          showOsNotification(`🚨 CẢNH BÁO TỪ ${msg.fromName || msg.fromUserId}!`, 'Có tin nhắn quan trọng đang chờ bạn!');
+        }
       } else if (msg.type === 'ntfy-saved') {
         localStorage.setItem('mvt_ntfy_topic', msg.ntfyTopic || '');
         localStorage.setItem('mvt_ntfy_always', msg.ntfyAlways === false ? '0' : '1');
@@ -329,11 +416,13 @@
     };
 
     ws.onclose = () => {
+      if (appState.ws !== ws) return;
       wsStatusDot.className = 'status-dot offline';
       sidebarServerLabel.textContent = 'Mất kết nối · Đang tự động nối lại...';
-      setTimeout(() => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(() => {
         if (appState.userId && !appShell.classList.contains('hidden')) openWebSocket(cryptoMgr.publicKeyJwk);
-      }, 3000);
+      }, 2000);
     };
   }
 
@@ -1402,10 +1491,23 @@
   }
 
   document.getElementById('navLogout').addEventListener('click', () => {
+    localStorage.setItem('mvt_auto_login', '0');
     if (appState.ws) appState.ws.close();
     appShell.classList.add('hidden');
     loginModal.classList.remove('hidden');
     btnConnect.disabled = false;
     btnConnect.textContent = 'Vào MVT CHAT ngay';
   });
+
+  // Auto-login on launch if already configured once (skip clicking Connect every time)
+  if (
+    localStorage.getItem('mvt_auto_login') !== '0' &&
+    appState.displayName &&
+    appState.userId &&
+    appState.serverUrl
+  ) {
+    setTimeout(() => {
+      connectToServer();
+    }, 150);
+  }
 })();

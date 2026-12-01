@@ -17,6 +17,11 @@ class WSConnection extends EventEmitter {
     this.fragments = [];
     this.fragmentOpcode = null;
 
+    try {
+      socket.setKeepAlive(true, 10000);
+      socket.setNoDelay(true);
+    } catch (_) {}
+
     socket.on('data', (chunk) => this._onData(chunk));
     socket.on('close', () => this._handleClose());
     socket.on('error', (err) => {

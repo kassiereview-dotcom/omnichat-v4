@@ -134,7 +134,19 @@ function startEmbeddedServer(options = {}) {
     }));
   }
 
-  function sendNtfyPush({ topic, serverUrl = 'https://ntfy.sh', title, message, priority = 3, tags = [], click = 'mvtchat://open' }) {
+  function formatTimeVN(ts = Date.now()) {
+    const d = new Date(ts);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  }
+
+  function logNtfyEvent(line) {
+    try {
+      const logPath = path.join(DATA_DIR, 'ntfy-push.log');
+      fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${line}\n`, 'utf8');
+    } catch (_) {}
+  }
+
+  function sendNtfyPushOnce({ topic, serverUrl = 'https://ntfy.sh', title, message, priority = 4, tags = [], click = 'mvtchat://open' }) {
     return new Promise((resolve) => {
       const cleanTopic = String(topic || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
       if (!cleanTopic) return resolve({ ok: false, error: 'Chưa nhập tên kênh ntfy' });
@@ -150,7 +162,7 @@ function startEmbeddedServer(options = {}) {
         topic: cleanTopic,
         title: String(title || 'MVT CHAT'),
         message: String(message || 'Bạn có thông báo mới'),
-        priority: Number(priority) || 3,
+        priority: Number(priority) || 4,
         tags: Array.isArray(tags) ? tags : [],
         click: click || undefined,
       });
@@ -158,20 +170,25 @@ function startEmbeddedServer(options = {}) {
         parsed,
         {
           method: 'POST',
-          timeout: 6000,
+          timeout: 8000,
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
             'Content-Length': Buffer.byteLength(body),
+            'Connection': 'close',
           },
         },
         (res) => {
-          res.resume();
-          resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode });
+          let respText = '';
+          res.on('data', (c) => { respText += c; });
+          res.on('end', () => {
+            const ok = res.statusCode >= 200 && res.statusCode < 300;
+            resolve({ ok, status: res.statusCode, error: ok ? null : `HTTP ${res.statusCode}: ${respText.slice(0, 120)}` });
+          });
         }
       );
       req.on('timeout', () => {
         req.destroy();
-        resolve({ ok: false, error: 'Hết thời gian kết nối ntfy' });
+        resolve({ ok: false, error: 'Hết thời gian kết nối ntfy (timeout)' });
       });
       req.on('error', (err) => {
         resolve({ ok: false, error: err && err.message ? err.message : 'Lỗi gửi ntfy' });
@@ -181,8 +198,24 @@ function startEmbeddedServer(options = {}) {
     });
   }
 
-  function notifyRecipientsViaNtfy(recipientIds, senderId, { title, message, priority = 3, tags = [] }) {
+  async function sendNtfyPush(opts) {
+    const delays = [0, 800, 2200];
+    let lastRes = { ok: false, error: 'Unknown error' };
+    for (let i = 0; i < delays.length; i++) {
+      if (delays[i] > 0) await new Promise((r) => setTimeout(r, delays[i]));
+      lastRes = await sendNtfyPushOnce(opts);
+      if (lastRes.ok) {
+        logNtfyEvent(`OK topic=${opts.topic} prio=${opts.priority || 4} try=${i + 1} title=${opts.title}`);
+        return lastRes;
+      }
+      logNtfyEvent(`FAIL topic=${opts.topic} try=${i + 1} err=${lastRes.error || lastRes.status}`);
+    }
+    return lastRes;
+  }
+
+  function notifyRecipientsViaNtfy(recipientIds, senderId, { title, message, priority = 4, tags = [] }) {
     const sentTopics = new Set();
+    const stamp = formatTimeVN();
     for (const uid of recipientIds || []) {
       if (!uid || uid === senderId) continue;
       const user = state.users[uid];
@@ -197,7 +230,7 @@ function startEmbeddedServer(options = {}) {
         topic: user.ntfyTopic,
         serverUrl: user.ntfyServer || 'https://ntfy.sh',
         title,
-        message,
+        message: `${message} (${stamp})`,
         priority,
         tags,
       }).catch(() => {});
@@ -328,8 +361,11 @@ function startEmbeddedServer(options = {}) {
   const wss = new SimpleWSServer(httpServer);
 
   wss.on('connection', (ws) => {
+    ws._missedPongs = 0;
     ws.on('error', () => {});
+    ws.on('pong', () => { ws._missedPongs = 0; });
     ws.on('message', (raw) => {
+      ws._missedPongs = 0;
       let msg;
       try {
         msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
@@ -407,6 +443,11 @@ function startEmbeddedServer(options = {}) {
         return;
       }
 
+      if (type === 'ping-check') {
+        try { ws.send(JSON.stringify({ type: 'pong-check' })); } catch (_) {}
+        return;
+      }
+
       if (type === 'chat-message') {
         const { roomId, targetUserId, ciphertext, iv, kind, attachment, e2ee } = msg;
         if (!roomId) return;
@@ -436,7 +477,7 @@ function startEmbeddedServer(options = {}) {
             message: record.kind === 'server-file' && record.attachment
               ? `📎 Đã gửi tệp: ${record.attachment.fileName || 'Tệp mới'}`
               : '🔒 Bạn có tin nhắn mới trong MVT CHAT',
-            priority: 3,
+            priority: 4,
             tags: ['speech_balloon'],
           });
         } else {
@@ -454,7 +495,7 @@ function startEmbeddedServer(options = {}) {
             message: record.kind === 'server-file' && record.attachment
               ? `📎 Đã gửi tệp: ${record.attachment.fileName || 'Tệp mới'}`
               : '🔒 Có tin nhắn nhóm mới trong MVT CHAT',
-            priority: 3,
+            priority: 4,
             tags: ['speech_balloon'],
           });
         }
@@ -617,10 +658,17 @@ function startEmbeddedServer(options = {}) {
   });
 
   const pingInterval = setInterval(() => {
-    for (const ws of wss.clients) {
-      if (ws.isOpen) ws.ping();
+    for (const ws of Array.from(wss.clients)) {
+      if (!ws.isOpen) continue;
+      ws._missedPongs = (ws._missedPongs || 0) + 1;
+      if (ws._missedPongs >= 3) {
+        try { ws.socket.destroy(); } catch (_) {}
+        ws._handleClose();
+      } else {
+        ws.ping();
+      }
     }
-  }, 25000);
+  }, 15000);
 
   httpServer.on('close', () => clearInterval(pingInterval));
 

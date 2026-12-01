@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, session, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, desktopCapturer, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -6,6 +6,8 @@ const { spawn, execFile } = require('child_process');
 const { startEmbeddedServer } = require('./core/embeddedServer');
 
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
 let serverHandle = null;
 let cfProcess = null;
 let activePublicUrl = null;
@@ -156,10 +158,59 @@ async function bootApp() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      backgroundThrottling: false,
     },
   });
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  // Minimize to System Tray on close so server & notifications stay alive 24/7
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
+
+  // Create Windows System Tray icon
+  try {
+    const iconPath = path.join(__dirname, 'assets', 'icon.png');
+    const trayImg = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
+    tray = new Tray(trayImg);
+    tray.setToolTip('MVT CHAT — Đang chạy ngầm (Nhấn để mở)');
+    const contextMenu = Menu.buildFromTemplate([
+      {
+        label: 'Mở MVT CHAT',
+        click: () => {
+          if (mainWindow) {
+            mainWindow.show();
+            mainWindow.focus();
+          }
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Thoát hẳn MVT CHAT',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on('click', () => {
+      if (mainWindow) {
+        if (mainWindow.isVisible()) {
+          mainWindow.focus();
+        } else {
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      }
+    });
+  } catch (err) {
+    console.warn('[MVT CHAT] Tray init skipped:', err && err.message);
+  }
 }
 
 const gotTheLock = app.requestSingleInstanceLock();
@@ -168,6 +219,7 @@ if (!gotTheLock) {
 } else {
   app.on('second-instance', () => {
     if (mainWindow) {
+      if (!mainWindow.isVisible()) mainWindow.show();
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
     }
@@ -183,6 +235,7 @@ if (!gotTheLock) {
 }
 
 app.on('before-quit', () => {
+  isQuitting = true;
   if (cfProcess) {
     try { cfProcess.kill(); } catch (_) {}
     cfProcess = null;
@@ -193,7 +246,7 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  if (isQuitting && process.platform !== 'darwin') app.quit();
 });
 
 // ============================================================
