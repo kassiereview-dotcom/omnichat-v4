@@ -94,6 +94,7 @@ function startEmbeddedServer(options = {}) {
 
   const onlineSockets = new Map();
   const socketToUser = new Map();
+  const pendingCalls = new Map(); // targetUserId -> { invite, iceCandidates, expiresAt }
   let currentPublicUrl = options.publicUrl || null;
 
   function sendToUser(userId, payload) {
@@ -133,6 +134,7 @@ function startEmbeddedServer(options = {}) {
     return Object.values(state.users).map((u) => ({
       ...u,
       online: onlineSockets.has(u.userId) && onlineSockets.get(u.userId).size > 0,
+      hasPush: (Array.isArray(u.pushSubscriptions) && u.pushSubscriptions.length > 0) || !!u.ntfyTopic,
     }));
   }
 
@@ -517,6 +519,20 @@ function startEmbeddedServer(options = {}) {
           chunkSizeMB,
         }));
         broadcast({ type: 'users-update', users: getOnlineUserList() });
+
+        // Deliver pending call invite if user just woke up from Push notification
+        const pending = pendingCalls.get(userId);
+        if (pending && Date.now() < pending.expiresAt) {
+          pendingCalls.delete(userId);
+          setTimeout(() => {
+            sendToUser(userId, pending.invite);
+            for (const cand of pending.iceCandidates) {
+              sendToUser(userId, cand);
+            }
+          }, 250);
+        } else if (pending) {
+          pendingCalls.delete(userId);
+        }
         return;
       }
 
@@ -727,11 +743,12 @@ function startEmbeddedServer(options = {}) {
         const { targetUserId } = msg;
         if (!targetUserId) return;
         const fromName = (state.users[senderId] && state.users[senderId].displayName) || senderId;
-        const delivered = sendToUser(targetUserId, {
+        const fullPayload = {
           ...msg,
           fromUserId: senderId,
           fromName,
-        });
+        };
+        const delivered = sendToUser(targetUserId, fullPayload);
         if (type === 'call-invite') {
           notifyRecipientsViaNtfy([targetUserId], senderId, {
             title: `📞 ${fromName} đang gọi ${msg.withVideo ? 'Video' : 'Thoại'}...`,
@@ -739,8 +756,27 @@ function startEmbeddedServer(options = {}) {
             priority: 5,
             tags: ['telephone_receiver'],
           });
-        }
-        if (!delivered && (type === 'call-invite' || type === 'p2p-offer-meta')) {
+          if (!delivered) {
+            const targetUser = state.users[targetUserId];
+            const hasPush = !!(targetUser && ((Array.isArray(targetUser.pushSubscriptions) && targetUser.pushSubscriptions.length > 0) || targetUser.ntfyTopic));
+            if (hasPush) {
+              pendingCalls.set(targetUserId, {
+                invite: fullPayload,
+                iceCandidates: [],
+                expiresAt: Date.now() + 45000,
+              });
+            }
+            ws.send(JSON.stringify({ type: 'peer-offline', targetUserId, originalType: type, pushSent: hasPush }));
+          } else {
+            pendingCalls.delete(targetUserId);
+          }
+        } else if (type === 'signal' && msg.channel === 'call' && !delivered) {
+          const p = pendingCalls.get(targetUserId);
+          if (p && Date.now() < p.expiresAt) p.iceCandidates.push(fullPayload);
+        } else if (type === 'call-end' || type === 'call-accept' || type === 'call-reject') {
+          pendingCalls.delete(targetUserId);
+          pendingCalls.delete(senderId);
+        } else if (!delivered && type === 'p2p-offer-meta') {
           ws.send(JSON.stringify({ type: 'peer-offline', targetUserId, originalType: type }));
         }
       }

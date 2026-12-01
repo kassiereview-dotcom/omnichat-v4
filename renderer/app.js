@@ -421,8 +421,13 @@
         callMgr.endCall(false);
       } else if (msg.type === 'peer-offline') {
         if (msg.originalType === 'call-invite') {
-          alert('Người nhận đang thoát app / tắt màn hình. Nếu họ đã bật thông báo ntfy, máy chủ vừa gửi thông báo gọi đến tới iPhone của họ!');
-          callMgr.endCall(false);
+          if (msg.pushSent) {
+            const lbl = document.getElementById('callPeerLabel');
+            if (lbl) lbl.textContent = '📲 Đã gửi thông báo đánh thức iPhone... Đang chờ mở máy!';
+          } else {
+            alert('Người nhận đang ngoại tuyến và chưa bật thông báo iOS.');
+            callMgr.endCall(false);
+          }
         } else {
           alert('Người nhận đang ngoại tuyến. Hãy dùng chế độ "Server (Resume)" để gửi file offline!');
         }
@@ -518,7 +523,7 @@
         </div>
         <div class="conv-meta">
           <div class="conv-name">${escapeHtml(u.displayName)}</div>
-          <div class="conv-sub">${u.online ? 'Đang hoạt động · P2P & Call' : 'Ngoại tuyến (Gửi qua Server)'}</div>
+          <div class="conv-sub">${u.online ? 'Đang hoạt động · P2P & Call' : (u.hasPush ? '🔔 Chờ đánh thức qua Push' : 'Ngoại tuyến (Gửi qua Server)')}</div>
         </div>`;
       item.onclick = () => selectDmUser(u);
       userList.appendChild(item);
