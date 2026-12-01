@@ -173,24 +173,40 @@
       return MESSAGE_TONES.find((m) => m.id === target) || MESSAGE_TONES[0];
     }
 
-    startRingtone() {
-      this.stopPreview();
-      const tone = this.getRingtoneObj();
+    _safePlay(audioEl, src, loop = false) {
       try {
-        this.ringAudio.pause();
-        this.ringAudio.src = tone.src;
-        this.ringAudio.loop = true;
-        this.ringAudio.currentTime = 0;
-        this.ringAudio.volume = 1.0;
-        this.ringAudio.play().catch(() => {});
+        audioEl.pause();
+        const absTarget = new URL(src, window.location.href).href;
+        if (audioEl.src !== absTarget) {
+          audioEl.src = src;
+        }
+        audioEl.loop = !!loop;
+        audioEl.volume = 1.0;
+        try {
+          if (audioEl.readyState > 0) audioEl.currentTime = 0;
+        } catch (_) {}
+        const p = audioEl.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {});
+        }
       } catch (_) {}
     }
 
-    stopRingtone() {
+    _safeStop(audioEl) {
       try {
-        this.ringAudio.pause();
-        this.ringAudio.currentTime = 0;
+        audioEl.pause();
+        if (audioEl.readyState > 0) audioEl.currentTime = 0;
       } catch (_) {}
+    }
+
+    startRingtone() {
+      this.stopPreview();
+      const tone = this.getRingtoneObj();
+      this._safePlay(this.ringAudio, tone.src, true);
+    }
+
+    stopRingtone() {
+      this._safeStop(this.ringAudio);
     }
 
     _playRingbackPulse() {
@@ -232,42 +248,21 @@
 
     previewSound(src) {
       this.stopPreview();
-      try {
-        this.previewAudio.src = src;
-        this.previewAudio.loop = false;
-        this.previewAudio.currentTime = 0;
-        this.previewAudio.volume = 1.0;
-        this.previewAudio.play().catch(() => {});
-      } catch (_) {}
+      this._safePlay(this.previewAudio, src, false);
     }
 
     stopPreview() {
-      try {
-        this.previewAudio.pause();
-        this.previewAudio.currentTime = 0;
-      } catch (_) {}
+      this._safeStop(this.previewAudio);
     }
 
     playMessageTone() {
       if (localStorage.getItem('mvt_mute_msg') === '1') return;
       const tone = this.getMsgToneObj();
-      try {
-        this.fxAudio.pause();
-        this.fxAudio.src = tone.src;
-        this.fxAudio.currentTime = 0;
-        this.fxAudio.volume = 0.9;
-        this.fxAudio.play().catch(() => {});
-      } catch (_) {}
+      this._safePlay(this.fxAudio, tone.src, false);
     }
 
     playAlertTone() {
-      try {
-        this.alertAudio.pause();
-        this.alertAudio.src = ALERT_SOUND_SRC;
-        this.alertAudio.currentTime = 0;
-        this.alertAudio.volume = 1.0;
-        this.alertAudio.play().catch(() => {});
-      } catch (_) {}
+      this._safePlay(this.alertAudio, ALERT_SOUND_SRC, false);
     }
   }
 
