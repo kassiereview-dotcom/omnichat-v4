@@ -1,0 +1,8 @@
+node_modules/
+dist/
+ios-client/node_modules/
+ios-client/www/
+ios-client/ios/
+ios-client/build/
+*.ipa
+*.log

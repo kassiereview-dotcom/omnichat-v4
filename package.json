@@ -1,0 +1,49 @@
+{
+  "name": "omnichat-pro",
+  "version": "4.1.0",
+  "description": "OmniChat v4.0 Windows Desktop — Tự động cài đặt công cụ, Giao diện hiện đại, E2EE, Gọi Video & Gửi File Không Giới Hạn",
+  "main": "main.js",
+  "scripts": {
+    "ensure-electron": "node scripts/ensure-electron.js",
+    "start": "node scripts/ensure-electron.js && electron .",
+    "server-only": "node core/embeddedServer.js",
+    "build:win": "node scripts/ensure-electron.js && electron-builder --win nsis",
+    "build:portable": "node scripts/ensure-electron.js && electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "latest",
+    "electron-builder": "latest"
+  },
+  "build": {
+    "appId": "com.omnichat.pro",
+    "productName": "OmniChat",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "core/**/*",
+      "renderer/**/*",
+      "assets/**/*"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true,
+      "shortcutName": "OmniChat"
+    }
+  },
+  "allowScripts": {
+    "electron@45.5.0": true
+  }
+}

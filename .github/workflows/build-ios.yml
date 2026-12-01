@@ -1,0 +1,73 @@
+name: Build OmniChat iOS (.ipa)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Capacitor dependencies & prepare web bundle
+        working-directory: ios-client
+        run: |
+          npm install
+          npm run prepare-web
+
+      - name: Generate & sync iOS Xcode project
+        working-directory: ios-client
+        run: |
+          npx cap add ios
+          npx cap sync ios
+
+      - name: Configure iOS permissions & App Transport Security in Info.plist
+        working-directory: ios-client/ios/App/App
+        run: |
+          PLIST="Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'OmniChat cần quyền Camera để gọi video.'" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription 'OmniChat cần quyền Camera để gọi video.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'OmniChat cần quyền Micro để gọi thoại và video.'" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :NSMicrophoneUsageDescription 'OmniChat cần quyền Micro để gọi thoại và video.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'OmniChat cần truy cập mạng nội bộ để kết nối server LAN.'" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :NSLocalNetworkUsageDescription 'OmniChat cần truy cập mạng nội bộ để kết nối server LAN.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :NSAppTransportSecurity:NSAllowsArbitraryLoads true" "$PLIST"
+
+      - name: Build unsigned iOS archive (xcodebuild)
+        working-directory: ios-client/ios/App
+        run: |
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath ../../build/OmniChat.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            archive
+
+      - name: Package OmniChat-iOS.ipa
+        working-directory: ios-client/build
+        run: |
+          mkdir -p Payload
+          cp -R OmniChat.xcarchive/Products/Applications/App.app Payload/
+          zip -r OmniChat-iOS.ipa Payload
+
+      - name: Upload OmniChat-iOS.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OmniChat-iOS-ipa
+          path: ios-client/build/OmniChat-iOS.ipa
+          retention-days: 30

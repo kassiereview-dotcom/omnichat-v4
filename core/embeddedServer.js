@@ -1,0 +1,439 @@
+/**
+ * OmniChat v3.0 Embedded Self-Hosted Server
+ * Chạy trực tiếp bên trong ứng dụng Electron (hoặc chạy độc lập bằng `node core/embeddedServer.js`)
+ */
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { URL } = require('url');
+const { SimpleWSServer } = require('./ws');
+const { FileStore } = require('./fileStore');
+
+function getLanUrls(port) {
+  const urls = [];
+  const ifaces = os.networkInterfaces();
+  for (const list of Object.values(ifaces)) {
+    for (const iface of list || []) {
+      if (iface.family === 'IPv4' && !iface.internal) {
+        urls.push(`http://${iface.address}:${port}`);
+      }
+    }
+  }
+  return urls;
+}
+
+const MIME_MAP = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+};
+
+function startEmbeddedServer(options = {}) {
+  const PORT = parseInt(options.port !== undefined ? options.port : (process.env.PORT || 3000), 10);
+  const HOST = options.host || process.env.HOST || '0.0.0.0';
+  const baseDataDir = options.baseDir || path.resolve(__dirname, '..');
+  const STORAGE_DIR = path.resolve(options.storageDir || path.join(baseDataDir, 'storage'));
+  const DATA_DIR = path.resolve(options.dataDir || path.join(baseDataDir, 'data'));
+  const RENDERER_DIR = path.resolve(options.rendererDir || path.join(__dirname, '../renderer'));
+  const chunkSizeMB = options.chunkSizeMB || 4;
+  const iceServers = options.iceServers || [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ];
+
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const fileStore = new FileStore(STORAGE_DIR);
+
+  const statePath = path.join(DATA_DIR, 'state.json');
+  let state = {
+    users: {},
+    rooms: {
+      room_general: {
+        roomId: 'room_general',
+        name: 'Phòng Chung (Nhóm)',
+        type: 'group',
+        members: [],
+        createdAt: Date.now(),
+      },
+    },
+    messages: {},
+  };
+
+  if (fs.existsSync(statePath)) {
+    try {
+      state = { ...state, ...JSON.parse(fs.readFileSync(statePath, 'utf8')) };
+    } catch (_) {}
+  }
+
+  let saveTimer = null;
+  function scheduleSaveState() {
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      try {
+        const tmp = statePath + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
+        fs.renameSync(tmp, statePath);
+      } catch (_) {}
+    }, 300);
+  }
+
+  const onlineSockets = new Map();
+  const socketToUser = new Map();
+  let currentPublicUrl = options.publicUrl || null;
+
+  function sendToUser(userId, payload) {
+    const sockets = onlineSockets.get(userId);
+    if (!sockets) return false;
+    const text = JSON.stringify(payload);
+    for (const ws of sockets) {
+      if (ws.isOpen) ws.send(text);
+    }
+    return sockets.size > 0;
+  }
+
+  function broadcast(payload, excludeWs = null) {
+    const text = JSON.stringify(payload);
+    for (const sockets of onlineSockets.values()) {
+      for (const ws of sockets) {
+        if (ws.isOpen && ws !== excludeWs) ws.send(text);
+      }
+    }
+  }
+
+  function getOnlineUserList() {
+    return Object.values(state.users).map((u) => ({
+      ...u,
+      online: onlineSockets.has(u.userId) && onlineSockets.get(u.userId).size > 0,
+    }));
+  }
+
+  function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
+    return new Promise((resolve, reject) => {
+      let size = 0;
+      const chunks = [];
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > maxBytes) {
+          reject(new Error('JSON body too large'));
+          req.destroy();
+          return;
+        }
+        chunks.push(c);
+      });
+      req.on('end', () => {
+        try {
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolve(text ? JSON.parse(text) : {});
+        } catch (_) {
+          reject(new Error('Invalid JSON'));
+        }
+      });
+      req.on('error', reject);
+    });
+  }
+
+  function sendJson(res, status, data) {
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Range',
+    });
+    res.end(JSON.stringify(data));
+  }
+
+  const httpServer = http.createServer(async (req, res) => {
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, Range',
+      });
+      res.end();
+      return;
+    }
+
+    const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const pathname = parsedUrl.pathname;
+
+    try {
+      if (req.method === 'GET' && pathname === '/api/health') {
+        return sendJson(res, 200, {
+          ok: true,
+          version: '3.0.0',
+          server: 'OmniChat All-in-One Embedded Server',
+          chunkSizeMB,
+          iceServers,
+          storageDir: STORAGE_DIR,
+          onlineUsers: onlineSockets.size,
+        });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/network-info') {
+        const actualPort = httpServer.address() ? httpServer.address().port : PORT;
+        return sendJson(res, 200, {
+          localUrl: `http://localhost:${actualPort}`,
+          lanUrls: getLanUrls(actualPort),
+          publicUrl: currentPublicUrl,
+          storageDir: STORAGE_DIR,
+          port: actualPort,
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/uploads/init') {
+        return sendJson(res, 200, await fileStore.initUpload(await readJsonBody(req)));
+      }
+
+      const statusMatch = /^\/api\/uploads\/([^/]+)\/status$/.exec(pathname);
+      if (req.method === 'GET' && statusMatch) {
+        return sendJson(res, 200, await fileStore.getStatus(statusMatch[1]));
+      }
+
+      const chunkMatch = /^\/api\/uploads\/([^/]+)\/chunk\/(\d+)$/.exec(pathname);
+      if (req.method === 'PUT' && chunkMatch) {
+        return sendJson(res, 200, await fileStore.writeChunk(chunkMatch[1], parseInt(chunkMatch[2], 10), req));
+      }
+
+      const completeMatch = /^\/api\/uploads\/([^/]+)\/complete$/.exec(pathname);
+      if (req.method === 'POST' && completeMatch) {
+        return sendJson(res, 200, await fileStore.completeUpload(completeMatch[1]));
+      }
+
+      const fileMetaMatch = /^\/api\/files\/([^/]+)\/meta$/.exec(pathname);
+      if (req.method === 'GET' && fileMetaMatch) {
+        const rec = fileStore.getFileRecord(fileMetaMatch[1]);
+        if (!rec) return sendJson(res, 404, { error: 'File not found' });
+        return sendJson(res, 200, rec);
+      }
+
+      const fileMatch = /^\/api\/files\/([^/]+)$/.exec(pathname);
+      if (req.method === 'GET' && fileMatch) {
+        return fileStore.streamFile(fileMatch[1], req, res);
+      }
+
+      if (req.method === 'GET' && fs.existsSync(RENDERER_DIR)) {
+        const rel = pathname === '/' ? '/index.html' : pathname;
+        const safeTarget = path.normalize(path.join(RENDERER_DIR, rel));
+        if (safeTarget.startsWith(RENDERER_DIR) && fs.existsSync(safeTarget) && fs.statSync(safeTarget).isFile()) {
+          const ext = path.extname(safeTarget).toLowerCase();
+          res.writeHead(200, { 'Content-Type': MIME_MAP[ext] || 'application/octet-stream' });
+          fs.createReadStream(safeTarget).pipe(res);
+          return;
+        }
+      }
+
+      sendJson(res, 404, { error: 'Not found' });
+    } catch (err) {
+      sendJson(res, 400, { error: err.message, missingChunks: err.missingChunks });
+    }
+  });
+
+  const wss = new SimpleWSServer(httpServer);
+
+  wss.on('connection', (ws) => {
+    ws.on('message', (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
+      } catch (_) {
+        return;
+      }
+
+      const { type } = msg;
+
+      if (type === 'auth') {
+        const userId = String(msg.userId || '').trim();
+        const displayName = String(msg.displayName || userId).trim();
+        if (!userId) return;
+
+        socketToUser.set(ws, userId);
+        if (!onlineSockets.has(userId)) onlineSockets.set(userId, new Set());
+        onlineSockets.get(userId).add(ws);
+
+        state.users[userId] = {
+          userId,
+          displayName,
+          publicKeyJwk: msg.publicKeyJwk || (state.users[userId] && state.users[userId].publicKeyJwk) || null,
+          lastSeen: Date.now(),
+        };
+
+        const general = state.rooms.room_general;
+        if (general && !general.members.includes(userId)) general.members.push(userId);
+        scheduleSaveState();
+
+        ws.send(JSON.stringify({
+          type: 'init',
+          user: state.users[userId],
+          users: getOnlineUserList(),
+          rooms: Object.values(state.rooms).filter(
+            (r) => r.type === 'group' || (r.members && r.members.includes(userId))
+          ),
+          iceServers,
+          chunkSizeMB,
+        }));
+        broadcast({ type: 'users-update', users: getOnlineUserList() });
+        return;
+      }
+
+      const senderId = socketToUser.get(ws);
+      if (!senderId) return;
+
+      if (type === 'create-group') {
+        const name = String(msg.name || 'Nhóm mới').trim();
+        const members = Array.from(new Set([senderId, ...(Array.isArray(msg.members) ? msg.members : [])]));
+        const roomId = 'group_' + crypto.randomBytes(6).toString('hex');
+        const room = {
+          roomId,
+          name,
+          type: 'group',
+          members,
+          createdBy: senderId,
+          createdAt: Date.now(),
+          encryptedGroupKeys: msg.encryptedGroupKeys || {},
+        };
+        state.rooms[roomId] = room;
+        state.messages[roomId] = [];
+        scheduleSaveState();
+        for (const m of members) sendToUser(m, { type: 'room-created', room });
+        return;
+      }
+
+      if (type === 'get-history') {
+        const roomId = String(msg.roomId || '');
+        ws.send(JSON.stringify({ type: 'history', roomId, messages: (state.messages[roomId] || []).slice(-200) }));
+        return;
+      }
+
+      if (type === 'chat-message') {
+        const { roomId, targetUserId, ciphertext, iv, kind, attachment, e2ee } = msg;
+        if (!roomId) return;
+        const record = {
+          id: 'msg_' + crypto.randomBytes(8).toString('hex'),
+          roomId,
+          senderId,
+          senderName: (state.users[senderId] && state.users[senderId].displayName) || senderId,
+          targetUserId: targetUserId || null,
+          ciphertext: ciphertext || null,
+          iv: iv || null,
+          e2ee: e2ee !== false,
+          kind: kind || 'text',
+          attachment: attachment || null,
+          timestamp: Date.now(),
+        };
+        if (!state.messages[roomId]) state.messages[roomId] = [];
+        state.messages[roomId].push(record);
+        if (state.messages[roomId].length > 2000) state.messages[roomId] = state.messages[roomId].slice(-2000);
+        scheduleSaveState();
+
+        if (targetUserId) {
+          sendToUser(senderId, { type: 'chat-message', message: record });
+          if (targetUserId !== senderId) sendToUser(targetUserId, { type: 'chat-message', message: record });
+        } else {
+          const room = state.rooms[roomId];
+          if (room && room.members && room.members.length > 0) {
+            for (const m of room.members) sendToUser(m, { type: 'chat-message', message: record });
+          } else {
+            broadcast({ type: 'chat-message', message: record });
+          }
+        }
+        return;
+      }
+
+      if (
+        type === 'signal' ||
+        type === 'call-invite' ||
+        type === 'call-accept' ||
+        type === 'call-reject' ||
+        type === 'call-end' ||
+        type === 'p2p-offer-meta' ||
+        type === 'p2p-accept-meta' ||
+        type === 'p2p-reject-meta'
+      ) {
+        const { targetUserId } = msg;
+        if (!targetUserId) return;
+        const delivered = sendToUser(targetUserId, {
+          ...msg,
+          fromUserId: senderId,
+          fromName: (state.users[senderId] && state.users[senderId].displayName) || senderId,
+        });
+        if (!delivered && (type === 'call-invite' || type === 'p2p-offer-meta')) {
+          ws.send(JSON.stringify({ type: 'peer-offline', targetUserId, originalType: type }));
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      const userId = socketToUser.get(ws);
+      socketToUser.delete(ws);
+      if (userId && onlineSockets.has(userId)) {
+        onlineSockets.get(userId).delete(ws);
+        if (onlineSockets.get(userId).size === 0) {
+          onlineSockets.delete(userId);
+          if (state.users[userId]) {
+            state.users[userId].lastSeen = Date.now();
+            scheduleSaveState();
+          }
+        }
+        broadcast({ type: 'users-update', users: getOnlineUserList() });
+      }
+    });
+  });
+
+  const pingInterval = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (ws.isOpen) ws.ping();
+    }
+  }, 25000);
+
+  httpServer.on('close', () => clearInterval(pingInterval));
+
+  return new Promise((resolve, reject) => {
+    httpServer.once('error', (err) => {
+      if (err && err.code === 'EADDRINUSE') {
+        // Đã có 1 cửa sổ OmniChat khác đang chạy server trên cổng này -> dùng chung server đó
+        resolve({
+          reusedExisting: true,
+          port: PORT,
+          localUrl: `http://localhost:${PORT}`,
+          lanUrls: getLanUrls(PORT),
+          storageDir: STORAGE_DIR,
+          setPublicUrl: (u) => { currentPublicUrl = u; },
+          close: () => {},
+        });
+      } else {
+        reject(err);
+      }
+    });
+
+    httpServer.listen(PORT, () => {
+      const actualPort = httpServer.address().port;
+      resolve({
+        reusedExisting: false,
+        port: actualPort,
+        localUrl: `http://localhost:${actualPort}`,
+        lanUrls: getLanUrls(actualPort),
+        storageDir: STORAGE_DIR,
+        httpServer,
+        setPublicUrl: (u) => { currentPublicUrl = u; },
+        close: () => {
+          clearInterval(pingInterval);
+          httpServer.close();
+        },
+      });
+    });
+  });
+}
+
+if (require.main === module) {
+  startEmbeddedServer().then((info) => {
+    console.log(`[OmniChat Server] Đang chạy tại ${info.localUrl}`);
+  });
+}
+
+module.exports = { startEmbeddedServer, getLanUrls };

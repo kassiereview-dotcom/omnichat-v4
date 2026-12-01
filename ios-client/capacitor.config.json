@@ -1,0 +1,11 @@
+{
+  "appId": "com.omnichat.pro",
+  "appName": "OmniChat",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "ios": {
+    "contentInset": "automatic"
+  }
+}

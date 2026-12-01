@@ -1,0 +1,907 @@
+/**
+ * OmniChat v4.0 UI Controller (Auto-Setup + Modern Dark/Light UI)
+ */
+(function () {
+  const cryptoMgr = new window.OmniCrypto.E2EEManager();
+
+  // Restore theme preference (default dark)
+  const savedTheme = localStorage.getItem('omnichat_theme') || 'dark';
+  document.documentElement.setAttribute('data-theme', savedTheme);
+
+  const defaultOrigin =
+    window.location && /^https?:/.test(window.location.protocol)
+      ? window.location.origin
+      : 'http://localhost:3000';
+
+  const appState = {
+    serverUrl: localStorage.getItem('omnichat_server_url') || defaultOrigin,
+    userId: localStorage.getItem('omnichat_user_id') || '',
+    displayName: localStorage.getItem('omnichat_display_name') || '',
+    ws: null,
+    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+    chunkSizeMB: 4,
+    users: [],
+    rooms: [],
+    activeRoom: null,
+    messagesByRoom: new Map(),
+    transfers: new Map(),
+  };
+
+  const loginModal = document.getElementById('loginModal');
+  const appShell = document.getElementById('appShell');
+  const inputDisplayName = document.getElementById('inputDisplayName');
+  const inputUserId = document.getElementById('inputUserId');
+  const inputServerUrl = document.getElementById('inputServerUrl');
+  const btnConnect = document.getElementById('btnConnect');
+  const loginError = document.getElementById('loginError');
+
+  const myAvatar = document.getElementById('myAvatar');
+  const sidebarMyName = document.getElementById('sidebarMyName');
+  const sidebarServerLabel = document.getElementById('sidebarServerLabel');
+  const wsStatusDot = document.getElementById('wsStatusDot');
+  const groupList = document.getElementById('groupList');
+  const userList = document.getElementById('userList');
+  const searchInput = document.getElementById('searchInput');
+
+  const activeAvatar = document.getElementById('activeAvatar');
+  const activeRoomTitle = document.getElementById('activeRoomTitle');
+  const activeRoomSub = document.getElementById('activeRoomSub');
+  const btnVoiceCall = document.getElementById('btnVoiceCall');
+  const btnVideoCall = document.getElementById('btnVideoCall');
+  const messageList = document.getElementById('messageList');
+  const messageInput = document.getElementById('messageInput');
+  const btnSend = document.getElementById('btnSend');
+  const btnAttachFile = document.getElementById('btnAttachFile');
+  const hiddenFileInput = document.getElementById('hiddenFileInput');
+  const transferTray = document.getElementById('transferTray');
+  const dropOverlay = document.getElementById('dropOverlay');
+
+  const shareHubModal = document.getElementById('shareHubModal');
+  const sharePublicUrl = document.getElementById('sharePublicUrl');
+  const shareLanList = document.getElementById('shareLanList');
+  const shareStorageDir = document.getElementById('shareStorageDir');
+  const tunnelStatusMsg = document.getElementById('tunnelStatusMsg');
+  const installLogBox = document.getElementById('installLogBox');
+
+  const badgeTailscale = document.getElementById('badgeTailscale');
+  const descTailscale = document.getElementById('descTailscale');
+  const btnInstallTailscale = document.getElementById('btnInstallTailscale');
+  const badgeCloudflare = document.getElementById('badgeCloudflare');
+  const descCloudflare = document.getElementById('descCloudflare');
+  const btnInstallCloudflare = document.getElementById('btnInstallCloudflare');
+
+  const groupModal = document.getElementById('groupModal');
+  const inputGroupName = document.getElementById('inputGroupName');
+  const groupMemberCheckboxes = document.getElementById('groupMemberCheckboxes');
+
+  const incomingCallModal = document.getElementById('incomingCallModal');
+  const callOverlay = document.getElementById('callOverlay');
+
+  inputDisplayName.value = appState.displayName;
+  inputUserId.value = appState.userId;
+  inputServerUrl.value = appState.serverUrl;
+
+  if (window.omniNative) {
+    if (window.omniNative.getHostInfo) {
+      window.omniNative.getHostInfo().then((info) => {
+        if (!localStorage.getItem('omnichat_server_url') && info.localUrl) {
+          inputServerUrl.value = info.localUrl;
+          appState.serverUrl = info.localUrl;
+        }
+      }).catch(() => {});
+    }
+    if (window.omniNative.onInstallLog) {
+      window.omniNative.onInstallLog((line) => {
+        installLogBox.classList.remove('hidden');
+        installLogBox.textContent += line + '\n';
+        installLogBox.scrollTop = installLogBox.scrollHeight;
+      });
+    }
+  }
+
+  function dmRoomId(a, b) {
+    return 'dm_' + [a, b].sort().join('__');
+  }
+  function initials(name) {
+    return (name || '?').trim().slice(0, 2).toUpperCase();
+  }
+  function findUser(userId) {
+    return appState.users.find((u) => u.userId === userId) || null;
+  }
+  function sendWs(payload) {
+    if (appState.ws && appState.ws.readyState === WebSocket.OPEN) {
+      appState.ws.send(JSON.stringify(payload));
+    }
+  }
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  const transferMgr = new window.OmniTransfer.TransferManager({
+    getServerUrl: () => appState.serverUrl,
+    getIceServers: () => appState.iceServers,
+    sendSignal: sendWs,
+    cryptoManager: cryptoMgr,
+    onTransferUpdate: (t) => {
+      appState.transfers.set(t.id, { ...t });
+      renderTransferTray();
+    },
+    onP2PFileReceived: ({ fromUserId, fileName, fileSize, mimeType, savedPath, blobUrl }) => {
+      const rId = dmRoomId(appState.userId, fromUserId);
+      const sender = findUser(fromUserId);
+      appendRoomMessage(rId, {
+        id: 'p2p_rx_' + Date.now(),
+        roomId: rId,
+        senderId: fromUserId,
+        senderName: (sender && sender.displayName) || fromUserId,
+        kind: 'p2p-file',
+        plainText: `Đã nhận tệp P2P trực tiếp: ${fileName}`,
+        attachment: { fileName, fileSize, mimeType, savedPath, blobUrl, isP2P: true },
+        timestamp: Date.now(),
+        e2ee: true,
+      });
+    },
+  });
+
+  const callMgr = new window.OmniCall.CallManager({
+    getIceServers: () => appState.iceServers,
+    sendSignal: sendWs,
+    onCallStateChange: (st) => {
+      if (st.status === 'incoming') {
+        document.getElementById('incomingCallTitle').textContent = `${st.peerName} đang gọi...`;
+        document.getElementById('incomingCallSub').textContent = st.withVideo ? 'Cuộc gọi Video (WebRTC)' : 'Cuộc gọi Thoại (WebRTC)';
+        incomingCallModal.classList.remove('hidden');
+      } else if (st.status === 'calling' || st.status === 'active') {
+        incomingCallModal.classList.add('hidden');
+        document.getElementById('callPeerLabel').textContent =
+          st.status === 'calling' ? `Đang gọi ${st.peerName}...` : `Đang trò chuyện với ${st.peerName}`;
+        callOverlay.classList.remove('hidden');
+      } else {
+        incomingCallModal.classList.add('hidden');
+        callOverlay.classList.add('hidden');
+        document.getElementById('callTimer').textContent = '00:00';
+      }
+    },
+  });
+
+  async function connectToServer() {
+    const displayName = inputDisplayName.value.trim();
+    const userId = inputUserId.value.trim().replace(/\s+/g, '_');
+    const serverUrl = inputServerUrl.value.trim().replace(/\/+$/, '');
+
+    if (!displayName || !userId || !serverUrl) {
+      loginError.textContent = 'Vui lòng nhập đầy đủ Tên hiển thị, Mã tài khoản và Địa chỉ máy chủ.';
+      loginError.classList.remove('hidden');
+      return;
+    }
+
+    loginError.classList.add('hidden');
+    btnConnect.disabled = true;
+    btnConnect.textContent = 'Đang khởi tạo khóa E2EE & kết nối...';
+
+    try {
+      const publicKeyJwk = await cryptoMgr.initIdentity(userId);
+      const healthRes = await fetch(`${serverUrl}/api/health`);
+      if (!healthRes.ok) throw new Error('Máy chủ không phản hồi');
+      const health = await healthRes.json();
+
+      appState.displayName = displayName;
+      appState.userId = userId;
+      appState.serverUrl = serverUrl;
+      appState.iceServers = health.iceServers || appState.iceServers;
+      appState.chunkSizeMB = health.chunkSizeMB || 4;
+
+      localStorage.setItem('omnichat_display_name', displayName);
+      localStorage.setItem('omnichat_user_id', userId);
+      localStorage.setItem('omnichat_server_url', serverUrl);
+
+      openWebSocket(publicKeyJwk);
+    } catch (err) {
+      loginError.textContent = 'Không kết nối được tới máy chủ: ' + err.message;
+      loginError.classList.remove('hidden');
+      btnConnect.disabled = false;
+      btnConnect.textContent = 'Vào OmniChat ngay';
+    }
+  }
+
+  function openWebSocket(publicKeyJwk) {
+    const wsUrl = appState.serverUrl.replace(/^http/i, 'ws');
+    const ws = new WebSocket(wsUrl);
+    appState.ws = ws;
+
+    ws.onopen = () => {
+      wsStatusDot.className = 'status-dot online';
+      sidebarServerLabel.textContent = 'Đã kết nối · E2EE Bật';
+      sendWs({ type: 'auth', userId: appState.userId, displayName: appState.displayName, publicKeyJwk });
+    };
+
+    ws.onmessage = async (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'init') {
+        appState.users = msg.users || [];
+        appState.rooms = msg.rooms || [];
+        appState.iceServers = msg.iceServers || appState.iceServers;
+        appState.chunkSizeMB = msg.chunkSizeMB || 4;
+        for (const room of appState.rooms) await tryUnwrapRoomKey(room);
+
+        myAvatar.textContent = initials(appState.displayName);
+        sidebarMyName.textContent = appState.displayName;
+        loginModal.classList.add('hidden');
+        appShell.classList.remove('hidden');
+        renderSidebar();
+        if (!appState.activeRoom && appState.rooms.length > 0) selectGroupRoom(appState.rooms[0]);
+      } else if (msg.type === 'users-update') {
+        appState.users = msg.users || [];
+        renderSidebar();
+      } else if (msg.type === 'room-created') {
+        if (!appState.rooms.some((r) => r.roomId === msg.room.roomId)) appState.rooms.push(msg.room);
+        await tryUnwrapRoomKey(msg.room);
+        renderSidebar();
+        if (msg.room.createdBy === appState.userId) selectGroupRoom(msg.room);
+      } else if (msg.type === 'history') {
+        const decryptedList = [];
+        for (const m of msg.messages || []) decryptedList.push(await decryptMessageRecord(m));
+        appState.messagesByRoom.set(msg.roomId, decryptedList);
+        if (appState.activeRoom && appState.activeRoom.roomId === msg.roomId) renderMessages();
+      } else if (msg.type === 'chat-message') {
+        const dec = await decryptMessageRecord(msg.message);
+        appendRoomMessage(dec.roomId, dec);
+      } else if (msg.type === 'signal' && msg.channel === 'p2p-file') {
+        const sender = findUser(msg.fromUserId);
+        await transferMgr.handleP2PSignal(msg, sender ? sender.publicKeyJwk : null);
+      } else if (msg.type === 'signal' && msg.channel === 'call') {
+        await callMgr.handleIceCandidate(msg);
+      } else if (msg.type === 'call-invite') {
+        callMgr.handleIncomingInvite(msg);
+      } else if (msg.type === 'call-accept') {
+        await callMgr.handleCallAccept(msg);
+      } else if (msg.type === 'call-reject') {
+        alert('Người nhận đã từ chối cuộc gọi.');
+        callMgr.endCall(false);
+      } else if (msg.type === 'call-end') {
+        callMgr.endCall(false);
+      } else if (msg.type === 'peer-offline') {
+        alert('Người nhận đang ngoại tuyến. Hãy dùng chế độ "Server riêng" để gửi file offline!');
+      }
+    };
+
+    ws.onclose = () => {
+      wsStatusDot.className = 'status-dot offline';
+      sidebarServerLabel.textContent = 'Mất kết nối · Đang tự động nối lại...';
+      setTimeout(() => {
+        if (appState.userId && !appShell.classList.contains('hidden')) openWebSocket(cryptoMgr.publicKeyJwk);
+      }, 3000);
+    };
+  }
+
+  async function tryUnwrapRoomKey(room) {
+    if (!room || room.roomId === 'room_general') return;
+    const myWrapped = room.encryptedGroupKeys && room.encryptedGroupKeys[appState.userId];
+    if (!myWrapped) return;
+    const creator = room.createdBy === appState.userId ? { publicKeyJwk: cryptoMgr.publicKeyJwk } : findUser(room.createdBy);
+    if (creator && creator.publicKeyJwk) {
+      try {
+        await cryptoMgr.unwrapGroupKeyFromPeer(room.roomId, myWrapped, room.createdBy, creator.publicKeyJwk);
+      } catch (_) {}
+    }
+  }
+
+  async function getKeyForRoom(roomId, targetUserId, senderId) {
+    if (roomId === 'room_general') return cryptoMgr.getDefaultGeneralRoomKey();
+    if (roomId.startsWith('dm_')) {
+      const otherId = senderId === appState.userId ? targetUserId : senderId;
+      const other = findUser(otherId);
+      if (other && other.publicKeyJwk) return cryptoMgr.derivePeerKey(otherId, other.publicKeyJwk);
+      return null;
+    }
+    if (cryptoMgr.groupKeys.has(roomId)) return cryptoMgr.groupKeys.get(roomId);
+    const room = appState.rooms.find((r) => r.roomId === roomId);
+    if (room) {
+      await tryUnwrapRoomKey(room);
+      return cryptoMgr.groupKeys.get(roomId) || null;
+    }
+    return null;
+  }
+
+  async function decryptMessageRecord(rec) {
+    if (!rec.ciphertext || !rec.iv) return { ...rec, plainText: rec.plainText || '' };
+    try {
+      const key = await getKeyForRoom(rec.roomId, rec.targetUserId, rec.senderId);
+      if (!key) return { ...rec, plainText: '🔒 [Chưa có khóa giải mã]' };
+      return { ...rec, plainText: await cryptoMgr.decryptText(rec.ciphertext, rec.iv, key) };
+    } catch (_) {
+      return { ...rec, plainText: '🔒 [Tin nhắn mã hóa — không giải mã được bằng khóa hiện tại]' };
+    }
+  }
+
+  function appendRoomMessage(roomId, msg) {
+    if (!appState.messagesByRoom.has(roomId)) appState.messagesByRoom.set(roomId, []);
+    const list = appState.messagesByRoom.get(roomId);
+    if (!list.some((m) => m.id === msg.id)) list.push(msg);
+    if (appState.activeRoom && appState.activeRoom.roomId === roomId) renderMessages();
+  }
+
+  function renderSidebar() {
+    const q = searchInput.value.trim().toLowerCase();
+    groupList.innerHTML = '';
+    for (const room of appState.rooms) {
+      if (q && !room.name.toLowerCase().includes(q)) continue;
+      const item = document.createElement('div');
+      item.className = 'conv-item' + (appState.activeRoom && appState.activeRoom.roomId === room.roomId ? ' active' : '');
+      item.innerHTML = `
+        <div class="avatar-circle">#</div>
+        <div class="conv-meta">
+          <div class="conv-name">${escapeHtml(room.name)}</div>
+          <div class="conv-sub">${(room.members || []).length} thành viên · E2EE</div>
+        </div>`;
+      item.onclick = () => selectGroupRoom(room);
+      groupList.appendChild(item);
+    }
+
+    userList.innerHTML = '';
+    for (const u of appState.users) {
+      if (u.userId === appState.userId) continue;
+      if (q && !u.displayName.toLowerCase().includes(q) && !u.userId.toLowerCase().includes(q)) continue;
+      const rId = dmRoomId(appState.userId, u.userId);
+      const item = document.createElement('div');
+      item.className = 'conv-item' + (appState.activeRoom && appState.activeRoom.roomId === rId ? ' active' : '');
+      item.innerHTML = `
+        <div class="avatar-circle">
+          ${escapeHtml(initials(u.displayName))}
+          <span class="presence-badge ${u.online ? 'online' : ''}"></span>
+        </div>
+        <div class="conv-meta">
+          <div class="conv-name">${escapeHtml(u.displayName)}</div>
+          <div class="conv-sub">${u.online ? 'Đang hoạt động · P2P & Call' : 'Ngoại tuyến (Gửi qua Server)'}</div>
+        </div>`;
+      item.onclick = () => selectDmUser(u);
+      userList.appendChild(item);
+    }
+  }
+
+  function selectGroupRoom(room) {
+    appState.activeRoom = { type: 'group', roomId: room.roomId, name: room.name };
+    activeAvatar.textContent = '#';
+    activeRoomTitle.textContent = room.name;
+    activeRoomSub.textContent = `Nhóm chat E2EE · ${(room.members || []).length} thành viên`;
+    btnVoiceCall.disabled = true;
+    btnVideoCall.disabled = true;
+    renderSidebar();
+    sendWs({ type: 'get-history', roomId: room.roomId });
+    renderMessages();
+  }
+
+  function selectDmUser(user) {
+    const rId = dmRoomId(appState.userId, user.userId);
+    appState.activeRoom = { type: 'dm', roomId: rId, name: user.displayName, peerUserId: user.userId };
+    activeAvatar.textContent = initials(user.displayName);
+    activeRoomTitle.textContent = user.displayName;
+    activeRoomSub.textContent = user.online
+      ? 'Đang trực tuyến · Hỗ trợ gọi Video & truyền file P2P trực tiếp'
+      : 'Ngoại tuyến · Gửi file qua máy chủ riêng để nhận khi online';
+    btnVoiceCall.disabled = false;
+    btnVideoCall.disabled = false;
+    renderSidebar();
+    sendWs({ type: 'get-history', roomId: rId });
+    renderMessages();
+  }
+
+  function renderMessages() {
+    if (!appState.activeRoom) return;
+    const list = appState.messagesByRoom.get(appState.activeRoom.roomId) || [];
+    messageList.innerHTML = '';
+
+    if (list.length === 0) {
+      messageList.innerHTML = `
+        <div class="empty-state">
+          <h3>Bắt đầu trò chuyện được mã hóa đầu cuối</h3>
+          <p>Kéo thả video hoặc tệp siêu nặng vào đây để gửi không giới hạn dung lượng.</p>
+        </div>`;
+      return;
+    }
+
+    for (const m of list) {
+      const isMe = m.senderId === appState.userId;
+      const row = document.createElement('div');
+      row.className = 'msg-row ' + (isMe ? 'me' : 'other');
+      if (!isMe) {
+        const senderEl = document.createElement('div');
+        senderEl.className = 'msg-sender';
+        senderEl.textContent = m.senderName || m.senderId;
+        row.appendChild(senderEl);
+      }
+
+      const bubble = document.createElement('div');
+      bubble.className = 'msg-bubble';
+      if ((m.kind === 'server-file' || m.kind === 'p2p-file') && m.attachment) {
+        bubble.appendChild(buildFileCard(m.attachment));
+      } else {
+        bubble.textContent = m.plainText || '';
+      }
+      row.appendChild(bubble);
+
+      const timeEl = document.createElement('div');
+      timeEl.className = 'msg-time';
+      const d = new Date(m.timestamp || Date.now());
+      timeEl.textContent = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} · ${m.e2ee ? 'E2EE' : ''}`;
+      row.appendChild(timeEl);
+      messageList.appendChild(row);
+    }
+    messageList.scrollTop = messageList.scrollHeight;
+  }
+
+  function buildFileCard(att) {
+    const card = document.createElement('div');
+    card.className = 'file-card';
+    const isVideo = (att.mimeType || '').startsWith('video/');
+    const isImage = (att.mimeType || '').startsWith('image/');
+    const fullUrl = att.downloadUrl ? `${appState.serverUrl}${att.downloadUrl}` : att.blobUrl;
+
+    const header = document.createElement('div');
+    header.className = 'file-card-header';
+    header.innerHTML = `
+      <div class="file-icon">${isVideo ? '🎬' : isImage ? '🖼️' : '📦'}</div>
+      <div>
+        <div class="file-name">${escapeHtml(att.fileName)}</div>
+        <div class="file-size">${window.OmniTransfer.formatBytes(att.fileSize || 0)} · ${att.isP2P ? 'P2P trực tiếp' : 'Server riêng'}</div>
+      </div>`;
+    card.appendChild(header);
+
+    if (isVideo && fullUrl) {
+      const video = document.createElement('video');
+      video.className = 'inline-video';
+      video.controls = true;
+      video.preload = 'metadata';
+      video.src = fullUrl;
+      card.appendChild(video);
+    } else if (isImage && fullUrl) {
+      const img = document.createElement('img');
+      img.src = fullUrl;
+      img.style.maxWidth = '100%';
+      img.style.borderRadius = '10px';
+      card.appendChild(img);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'file-actions';
+    if (att.savedPath && window.omniNative) {
+      const btnOpen = document.createElement('button');
+      btnOpen.className = 'btn-ghost-sm';
+      btnOpen.textContent = 'Mở tệp';
+      btnOpen.onclick = () => window.omniNative.openPath(att.savedPath);
+      const btnFolder = document.createElement('button');
+      btnFolder.className = 'btn-ghost-sm';
+      btnFolder.textContent = 'Mở thư mục';
+      btnFolder.onclick = () => window.omniNative.showInFolder(att.savedPath);
+      actions.appendChild(btnOpen);
+      actions.appendChild(btnFolder);
+    } else if (att.downloadUrl) {
+      const btnDl = document.createElement('button');
+      btnDl.className = 'btn-ghost-sm';
+      btnDl.textContent = 'Tải về (Hỗ trợ Resume)';
+      btnDl.onclick = async () => {
+        const saved = await transferMgr.downloadFromServer(att);
+        if (saved && window.omniNative) {
+          att.savedPath = saved;
+          renderMessages();
+        }
+      };
+      actions.appendChild(btnDl);
+    } else if (att.blobUrl) {
+      const a = document.createElement('a');
+      a.href = att.blobUrl;
+      a.download = att.fileName;
+      a.className = 'btn-ghost-sm';
+      a.style.textDecoration = 'none';
+      a.textContent = 'Lưu tệp';
+      actions.appendChild(a);
+    }
+    card.appendChild(actions);
+    return card;
+  }
+
+  function renderTransferTray() {
+    const items = Array.from(appState.transfers.values()).filter((t) => !t.dismissed);
+    if (items.length === 0) {
+      transferTray.classList.add('hidden');
+      return;
+    }
+    transferTray.classList.remove('hidden');
+    transferTray.innerHTML = '';
+
+    for (const t of items) {
+      const pct = t.fileSize > 0 ? Math.min(100, Math.round((t.transferred / t.fileSize) * 100)) : 100;
+      const div = document.createElement('div');
+      div.className = 'transfer-item';
+      div.innerHTML = `
+        <div class="transfer-row-top">
+          <span><strong>${t.mode === 'p2p' ? 'P2P' : 'Server'}</strong> · ${escapeHtml(t.fileName)} (${window.OmniTransfer.formatBytes(t.transferred)} / ${window.OmniTransfer.formatBytes(t.fileSize)})</span>
+          <span>${pct}% · ${window.OmniTransfer.formatBytes(t.speedBps || 0)}/s · ${escapeHtml(t.status)}</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>`;
+      const ctrlRow = document.createElement('div');
+      ctrlRow.style.marginTop = '6px';
+      ctrlRow.style.display = 'flex';
+      ctrlRow.style.gap = '6px';
+
+      if (!t.done) {
+        const btnToggle = document.createElement('button');
+        btnToggle.className = 'btn-ghost-xs';
+        btnToggle.textContent = t.paused ? 'Tiếp tục' : 'Tạm dừng';
+        btnToggle.onclick = () => (t.paused ? transferMgr.resumeTransfer(t.id) : transferMgr.pauseTransfer(t.id));
+        ctrlRow.appendChild(btnToggle);
+      } else {
+        if (t.savedPath && window.omniNative) {
+          const btnShow = document.createElement('button');
+          btnShow.className = 'btn-ghost-xs';
+          btnShow.textContent = 'Mở thư mục';
+          btnShow.onclick = () => window.omniNative.showInFolder(t.savedPath);
+          ctrlRow.appendChild(btnShow);
+        }
+        const btnClose = document.createElement('button');
+        btnClose.className = 'btn-ghost-xs';
+        btnClose.textContent = 'Ẩn';
+        btnClose.onclick = () => { t.dismissed = true; renderTransferTray(); };
+        ctrlRow.appendChild(btnClose);
+      }
+      div.appendChild(ctrlRow);
+      transferTray.appendChild(div);
+    }
+  }
+
+  async function handleSendText() {
+    if (!appState.activeRoom) return;
+    const text = messageInput.value.trim();
+    if (!text) return;
+    messageInput.value = '';
+
+    const key = await getKeyForRoom(appState.activeRoom.roomId, appState.activeRoom.peerUserId, appState.userId);
+    if (!key) return alert('Chưa có khóa mã hóa cho cuộc trò chuyện này.');
+    const { ciphertext, iv } = await cryptoMgr.encryptText(text, key);
+    sendWs({
+      type: 'chat-message',
+      roomId: appState.activeRoom.roomId,
+      targetUserId: appState.activeRoom.peerUserId || null,
+      ciphertext,
+      iv,
+      e2ee: true,
+      kind: 'text',
+    });
+  }
+
+  async function handleSendFiles(fileDescriptors) {
+    if (!appState.activeRoom || !fileDescriptors || fileDescriptors.length === 0) return;
+    const mode = document.querySelector('input[name="transferMode"]:checked').value;
+
+    for (const file of fileDescriptors) {
+      if (mode === 'p2p') {
+        if (appState.activeRoom.type !== 'dm') return alert('Chế độ P2P trực tiếp dùng cho chat 1-1.');
+        const peer = findUser(appState.activeRoom.peerUserId);
+        if (!peer || !peer.online) return alert('Người nhận đang ngoại tuyến — hãy dùng chế độ "Server riêng"!');
+        await transferMgr.sendFileP2P({
+          fileDescriptor: file,
+          targetUserId: peer.userId,
+          peerPublicKeyJwk: peer.publicKeyJwk,
+        });
+        appendRoomMessage(appState.activeRoom.roomId, {
+          id: 'p2p_tx_' + Date.now(),
+          roomId: appState.activeRoom.roomId,
+          senderId: appState.userId,
+          senderName: appState.displayName,
+          kind: 'p2p-file',
+          attachment: { fileName: file.name, fileSize: file.size, mimeType: file.mimeType || file.type, isP2P: true },
+          timestamp: Date.now(),
+          e2ee: true,
+        });
+      } else {
+        try {
+          const record = await transferMgr.uploadToServer({
+            fileDescriptor: file,
+            roomId: appState.activeRoom.roomId,
+            senderId: appState.userId,
+            chunkSizeMB: appState.chunkSizeMB,
+          });
+          const key = await getKeyForRoom(appState.activeRoom.roomId, appState.activeRoom.peerUserId, appState.userId);
+          const { ciphertext, iv } = key
+            ? await cryptoMgr.encryptText(`[Tệp đính kèm] ${record.fileName}`, key)
+            : { ciphertext: null, iv: null };
+
+          sendWs({
+            type: 'chat-message',
+            roomId: appState.activeRoom.roomId,
+            targetUserId: appState.activeRoom.peerUserId || null,
+            ciphertext,
+            iv,
+            e2ee: !!key,
+            kind: 'server-file',
+            attachment: {
+              fileId: record.fileId,
+              fileName: record.fileName,
+              fileSize: record.fileSize,
+              mimeType: record.mimeType,
+              downloadUrl: record.downloadUrl,
+              isP2P: false,
+            },
+          });
+        } catch (err) {
+          alert('Lỗi gửi tệp: ' + err.message);
+        }
+      }
+    }
+  }
+
+  // ============================================================
+  // Auto-Setup & Internet Sharing Control Center
+  // ============================================================
+  function showTunnelMsg(text) {
+    tunnelStatusMsg.textContent = text;
+    tunnelStatusMsg.classList.remove('hidden');
+  }
+
+  async function refreshEnvironmentCards() {
+    if (!window.omniNative || !window.omniNative.checkEnvironment) return;
+    badgeTailscale.className = 'badge-wait';
+    badgeTailscale.textContent = 'Đang kiểm tra...';
+    badgeCloudflare.className = 'badge-wait';
+    badgeCloudflare.textContent = 'Đang kiểm tra...';
+
+    const env = await window.omniNative.checkEnvironment();
+    if (env.tailscaleInstalled) {
+      badgeTailscale.className = 'badge-ok';
+      badgeTailscale.textContent = 'Đã cài đặt';
+      descTailscale.textContent = `Sẵn sàng (${env.tailscaleVersion || 'Tailscale'})`;
+      btnInstallTailscale.classList.add('hidden');
+    } else {
+      badgeTailscale.className = 'badge-miss';
+      badgeTailscale.textContent = 'Chưa cài';
+      btnInstallTailscale.classList.remove('hidden');
+    }
+
+    if (env.cloudflaredInstalled) {
+      badgeCloudflare.className = 'badge-ok';
+      badgeCloudflare.textContent = 'Đã cài đặt';
+      descCloudflare.textContent = 'Sẵn sàng mở link tức thì';
+      btnInstallCloudflare.classList.add('hidden');
+    } else {
+      badgeCloudflare.className = 'badge-miss';
+      badgeCloudflare.textContent = 'Chưa cài';
+      btnInstallCloudflare.classList.remove('hidden');
+    }
+  }
+
+  async function autoInstallTool(toolName, btnEl) {
+    if (!window.omniNative) return;
+    btnEl.disabled = true;
+    btnEl.textContent = 'Đang tải & cài đặt...';
+    installLogBox.textContent = '';
+    installLogBox.classList.remove('hidden');
+
+    const res = await window.omniNative.installTool(toolName);
+    showTunnelMsg(res.message);
+    btnEl.disabled = false;
+    btnEl.textContent = toolName === 'tailscale' ? 'Tự động tải & cài Tailscale' : 'Tự động tải & cài Cloudflare';
+    await refreshEnvironmentCards();
+  }
+
+  async function openShareHub() {
+    shareHubModal.classList.remove('hidden');
+    tunnelStatusMsg.classList.add('hidden');
+
+    if (window.omniNative && window.omniNative.getHostInfo) {
+      const info = await window.omniNative.getHostInfo();
+      sharePublicUrl.value = info.publicUrl || '';
+      shareStorageDir.value = info.storageDir || '';
+      renderLanUrls(info.lanUrls || []);
+      refreshEnvironmentCards();
+    } else {
+      sharePublicUrl.value = window.location.origin;
+      shareStorageDir.value = 'Đang chạy trên trình duyệt (máy khách)';
+      document.getElementById('tunnelButtonsRow').classList.add('hidden');
+      document.getElementById('envCardsContainer').classList.add('hidden');
+      try {
+        const info = await (await fetch(`${appState.serverUrl}/api/network-info`)).json();
+        if (info.publicUrl) sharePublicUrl.value = info.publicUrl;
+        renderLanUrls(info.lanUrls || []);
+      } catch (_) {}
+    }
+  }
+
+  function renderLanUrls(urls) {
+    shareLanList.innerHTML = '';
+    if (!urls.length) {
+      shareLanList.innerHTML = '<div class="muted-sm">Chưa phát hiện IP mạng LAN.</div>';
+      return;
+    }
+    for (const u of urls) {
+      const row = document.createElement('div');
+      row.style.display = 'flex';
+      row.style.justifyContent = 'space-between';
+      row.style.alignItems = 'center';
+      row.style.fontSize = '12px';
+      row.innerHTML = `<code>${escapeHtml(u)}</code>`;
+      const btn = document.createElement('button');
+      btn.className = 'btn-ghost-xs';
+      btn.textContent = 'Copy';
+      btn.onclick = () => { navigator.clipboard.writeText(u); btn.textContent = 'Đã copy'; };
+      row.appendChild(btn);
+      shareLanList.appendChild(row);
+    }
+  }
+
+  document.getElementById('navShareHub').addEventListener('click', openShareHub);
+  document.getElementById('btnOpenShareTop').addEventListener('click', openShareHub);
+  document.getElementById('btnCloseShareHub').addEventListener('click', () => shareHubModal.classList.add('hidden'));
+  document.getElementById('btnRefreshEnv').addEventListener('click', refreshEnvironmentCards);
+
+  btnInstallTailscale.addEventListener('click', () => autoInstallTool('tailscale', btnInstallTailscale));
+  btnInstallCloudflare.addEventListener('click', () => autoInstallTool('cloudflared', btnInstallCloudflare));
+
+  document.getElementById('btnCopyPublicUrl').addEventListener('click', () => {
+    if (!sharePublicUrl.value) return;
+    navigator.clipboard.writeText(sharePublicUrl.value);
+    const btn = document.getElementById('btnCopyPublicUrl');
+    btn.textContent = 'Đã copy!';
+    setTimeout(() => (btn.textContent = 'Copy Link'), 1500);
+  });
+
+  document.getElementById('btnStartTailscale').addEventListener('click', async () => {
+    if (!window.omniNative) return;
+    showTunnelMsg('Đang bật Tailscale Funnel (link HTTPS cố định 0 đồng)...');
+    const res = await window.omniNative.startTailscaleFunnel();
+    if (res.ok) {
+      sharePublicUrl.value = res.publicUrl;
+      showTunnelMsg(`Đã bật link cố định: ${res.publicUrl}`);
+    } else {
+      showTunnelMsg(res.message || 'Không bật được Tailscale Funnel.');
+    }
+  });
+
+  document.getElementById('btnStartCloudflare').addEventListener('click', async () => {
+    if (!window.omniNative) return;
+    showTunnelMsg('Đang tạo đường dẫn Cloudflare Tunnel miễn phí...');
+    const res = await window.omniNative.startCloudflareTunnel();
+    if (res.ok) {
+      sharePublicUrl.value = res.publicUrl;
+      showTunnelMsg(`Đã mở link nhanh: ${res.publicUrl}`);
+    } else {
+      showTunnelMsg(res.message || 'Không bật được Cloudflare Tunnel.');
+    }
+  });
+
+  document.getElementById('btnStopTunnel').addEventListener('click', async () => {
+    if (!window.omniNative) return;
+    await window.omniNative.stopTunnel();
+    sharePublicUrl.value = '';
+    showTunnelMsg('Đã tắt đường link công khai.');
+  });
+
+  document.getElementById('btnPickStorageDir').addEventListener('click', async () => {
+    if (!window.omniNative) return;
+    const res = await window.omniNative.pickStorageDir();
+    if (res && res.storageDir) {
+      shareStorageDir.value = res.storageDir;
+      showTunnelMsg('Đã đổi thư mục lưu trữ! Hãy tắt mở lại ứng dụng để áp dụng ổ đĩa mới.');
+    }
+  });
+
+  // Theme Toggle
+  document.getElementById('navTheme').addEventListener('click', () => {
+    const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+    const next = cur === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    localStorage.setItem('omnichat_theme', next);
+  });
+
+  // Group Modal
+  function openGroupModal() {
+    inputGroupName.value = '';
+    groupMemberCheckboxes.innerHTML = '';
+    for (const u of appState.users) {
+      if (u.userId === appState.userId) continue;
+      const lbl = document.createElement('label');
+      lbl.style.display = 'flex';
+      lbl.style.alignItems = 'center';
+      lbl.style.gap = '8px';
+      lbl.style.fontSize = '13px';
+      lbl.innerHTML = `<input type="checkbox" value="${escapeHtml(u.userId)}" checked /> <span>${escapeHtml(u.displayName)} (${escapeHtml(u.userId)})</span>`;
+      groupMemberCheckboxes.appendChild(lbl);
+    }
+    groupModal.classList.remove('hidden');
+  }
+
+  async function confirmCreateGroup() {
+    const name = inputGroupName.value.trim();
+    if (!name) return alert('Nhập tên nhóm!');
+    const selectedIds = Array.from(groupMemberCheckboxes.querySelectorAll('input:checked')).map((el) => el.value);
+    const members = Array.from(new Set([appState.userId, ...selectedIds]));
+
+    const groupKey = await cryptoMgr.generateGroupKey(null);
+    const encryptedGroupKeys = {};
+    for (const memberId of members) {
+      const u = memberId === appState.userId ? { publicKeyJwk: cryptoMgr.publicKeyJwk } : findUser(memberId);
+      if (u && u.publicKeyJwk) {
+        encryptedGroupKeys[memberId] = await cryptoMgr.wrapGroupKeyForPeer(groupKey, memberId, u.publicKeyJwk);
+      }
+    }
+    sendWs({ type: 'create-group', name, members, encryptedGroupKeys });
+    groupModal.classList.add('hidden');
+  }
+
+  btnConnect.addEventListener('click', connectToServer);
+  btnSend.addEventListener('click', handleSendText);
+  messageInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSendText();
+    }
+  });
+  searchInput.addEventListener('input', renderSidebar);
+
+  btnAttachFile.addEventListener('click', async () => {
+    if (window.omniNative && window.omniNative.isElectron) {
+      const files = await window.omniNative.pickFiles();
+      if (files && files.length > 0) handleSendFiles(files);
+    } else {
+      hiddenFileInput.click();
+    }
+  });
+
+  hiddenFileInput.addEventListener('change', () => {
+    if (hiddenFileInput.files && hiddenFileInput.files.length > 0) {
+      handleSendFiles(Array.from(hiddenFileInput.files));
+      hiddenFileInput.value = '';
+    }
+  });
+
+  window.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    if (!appShell.classList.contains('hidden')) dropOverlay.classList.remove('hidden');
+  });
+  dropOverlay.addEventListener('dragleave', () => dropOverlay.classList.add('hidden'));
+  dropOverlay.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropOverlay.classList.add('hidden');
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const files = Array.from(e.dataTransfer.files).map((f) =>
+        f.path ? { path: f.path, name: f.name, size: f.size, mimeType: f.type, lastModified: f.lastModified } : f
+      );
+      handleSendFiles(files);
+    }
+  });
+
+  document.getElementById('btnCreateGroup').addEventListener('click', openGroupModal);
+  document.getElementById('navNewGroup').addEventListener('click', openGroupModal);
+  document.getElementById('btnCancelGroup').addEventListener('click', () => groupModal.classList.add('hidden'));
+  document.getElementById('btnConfirmGroup').addEventListener('click', confirmCreateGroup);
+
+  btnVoiceCall.addEventListener('click', () => {
+    if (appState.activeRoom && appState.activeRoom.peerUserId) {
+      callMgr.startCall(appState.activeRoom.peerUserId, appState.activeRoom.name, false);
+    }
+  });
+  btnVideoCall.addEventListener('click', () => {
+    if (appState.activeRoom && appState.activeRoom.peerUserId) {
+      callMgr.startCall(appState.activeRoom.peerUserId, appState.activeRoom.name, true);
+    }
+  });
+  document.getElementById('btnAcceptCall').addEventListener('click', () => callMgr.acceptIncomingCall());
+  document.getElementById('btnRejectCall').addEventListener('click', () => callMgr.rejectIncomingCall());
+  document.getElementById('btnEndCall').addEventListener('click', () => callMgr.endCall(true));
+  document.getElementById('btnToggleMic').addEventListener('click', (e) => {
+    e.currentTarget.classList.toggle('off', !callMgr.toggleMic());
+  });
+  document.getElementById('btnToggleCam').addEventListener('click', (e) => {
+    e.currentTarget.classList.toggle('off', !callMgr.toggleCam());
+  });
+  document.getElementById('btnShareScreen').addEventListener('click', () => callMgr.shareScreen());
+
+  document.getElementById('navLogout').addEventListener('click', () => {
+    if (appState.ws) appState.ws.close();
+    appShell.classList.add('hidden');
+    loginModal.classList.remove('hidden');
+    btnConnect.disabled = false;
+    btnConnect.textContent = 'Vào OmniChat ngay';
+  });
+})();
