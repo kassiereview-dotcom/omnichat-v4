@@ -39,7 +39,7 @@ class WebPushManager {
         this.keys = webpush.generateVAPIDKeys();
         fs.writeFileSync(this.keysPath, JSON.stringify(this.keys, null, 2), 'utf8');
       }
-      webpush.setVapidDetails('mailto:mvtchat@toanthainguyen.local', this.keys.publicKey, this.keys.privateKey);
+      webpush.setVapidDetails('mailto:mvtchat.app@gmail.com', this.keys.publicKey, this.keys.privateKey);
       this.enabled = true;
     } catch (err) {
       this._log('INIT_ERR ' + (err && err.message));

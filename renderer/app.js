@@ -187,14 +187,27 @@
         if (pill && audio) pill.textContent = '🎵 ' + audio.getRingtoneObj().name;
         incomingCallModal.classList.remove('hidden');
         if (audio) audio.startRingtone();
-      } else if (st.status === 'calling' || st.status === 'active') {
-        if (audio) audio.stopRingtone();
+      } else if (st.status === 'calling') {
+        if (audio) {
+          audio.stopRingtone();
+          if (audio.startRingback) audio.startRingback();
+        }
         incomingCallModal.classList.add('hidden');
-        document.getElementById('callPeerLabel').textContent =
-          st.status === 'calling' ? `Đang gọi ${st.peerName}...` : `Đang trò chuyện với ${st.peerName}`;
+        document.getElementById('callPeerLabel').textContent = `Đang gọi ${st.peerName}...`;
+        callOverlay.classList.remove('hidden');
+      } else if (st.status === 'active') {
+        if (audio) {
+          audio.stopRingtone();
+          if (audio.stopRingback) audio.stopRingback();
+        }
+        incomingCallModal.classList.add('hidden');
+        document.getElementById('callPeerLabel').textContent = `Đang trò chuyện với ${st.peerName}`;
         callOverlay.classList.remove('hidden');
       } else {
-        if (audio) audio.stopRingtone();
+        if (audio) {
+          audio.stopRingtone();
+          if (audio.stopRingback) audio.stopRingback();
+        }
         incomingCallModal.classList.add('hidden');
         callOverlay.classList.add('hidden');
         document.getElementById('callTimer').textContent = '00:00';
