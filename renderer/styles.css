@@ -881,11 +881,11 @@ input[type="text"]:focus { border-color: var(--primary); }
     display: none;
   }
 
-  .login-form-pane {
+  .login-form {
     padding: 18px;
   }
 
-  .login-form-pane input,
+  .login-form input,
   .modal-card input {
     font-size: 16px;
   }

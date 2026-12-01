@@ -449,8 +449,11 @@ function startEmbeddedServer(options = {}) {
           if (rel === '/sw.js') {
             headers['Service-Worker-Allowed'] = '/';
             headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
-          } else if (rel === '/index.html' || rel === '/manifest.json') {
-            headers['Cache-Control'] = 'no-cache';
+          } else if (['.html', '.css', '.js', '.json'].includes(ext)) {
+            headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
+            headers['Pragma'] = 'no-cache';
+          } else {
+            headers['Cache-Control'] = 'public, max-age=86400';
           }
           const data = fs.readFileSync(safeTarget);
           headers['Content-Length'] = data.length;

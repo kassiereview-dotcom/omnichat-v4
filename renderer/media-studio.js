@@ -91,7 +91,7 @@
     },
   ];
 
-  // Audio Manager
+  // Audio Manager (Web Audio API AudioBuffer primary + HTMLAudio fallback for 100% reliable iOS playback)
   class AudioEngine {
     constructor() {
       this.ringAudio = new Audio();
@@ -102,49 +102,133 @@
       this.fxAudio.preload = 'auto';
       this.alertAudio = new Audio();
       this.alertAudio.preload = 'auto';
-      this.unlocked = false;
-      this.ringbackTimer = null;
+
       this.audioCtx = null;
+      this.bufferCache = new Map(); // src -> AudioBuffer
+      this.loadingPromises = new Map();
+      this.activeRingSource = null;
+      this.activePreviewSource = null;
+      this.ringbackTimer = null;
+      this.unlocked = false;
 
-      // Pre-assign valid sources so iOS Safari/PWA play()->pause() genuinely unlocks each element
-      this.ringAudio.src = this.getRingtoneObj().src;
-      this.fxAudio.src = this.getMsgToneObj().src;
-      this.alertAudio.src = ALERT_SOUND_SRC;
-
-      const unlock = () => {
-        if (this.unlocked) return;
-        let anyOk = false;
-        [this.ringAudio, this.fxAudio, this.alertAudio].forEach((a) => {
-          try {
-            if (!a.src) a.src = ALERT_SOUND_SRC;
-            a.muted = true;
-            const p = a.play();
-            if (p && typeof p.then === 'function') {
-              p.then(() => {
-                a.pause();
-                a.currentTime = 0;
-                a.muted = false;
-                this.unlocked = true;
-              }).catch(() => { a.muted = false; });
-              anyOk = true;
-            } else {
-              a.muted = false;
-            }
-          } catch (_) {
-            a.muted = false;
-          }
-        });
+      const resumeAudio = () => {
         try {
           const Ctx = window.AudioContext || window.webkitAudioContext;
           if (Ctx && !this.audioCtx) this.audioCtx = new Ctx();
           if (this.audioCtx && this.audioCtx.state === 'suspended') {
             this.audioCtx.resume().catch(() => {});
           }
+          // Play 1-sample silent WebAudio buffer once to hard-unlock iOS Safari audio session
+          if (this.audioCtx && !this.unlocked) {
+            const silent = this.audioCtx.createBuffer(1, 1, 22050);
+            const src = this.audioCtx.createBufferSource();
+            src.buffer = silent;
+            src.connect(this.audioCtx.destination);
+            src.start(0);
+            this.unlocked = true;
+            // Preload core sounds into AudioBuffer cache in background
+            this._loadBuffer(this.getRingtoneObj().src);
+            this._loadBuffer(this.getMsgToneObj().src);
+            this._loadBuffer(ALERT_SOUND_SRC);
+          }
         } catch (_) {}
-        if (!anyOk) this.unlocked = true;
       };
-      window.addEventListener('touchstart', unlock, { passive: true });
-      window.addEventListener('pointerdown', unlock, { passive: true });
+
+      window.addEventListener('touchstart', resumeAudio, { passive: true });
+      window.addEventListener('pointerdown', resumeAudio, { passive: true });
+      window.addEventListener('click', resumeAudio, { passive: true });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && this.audioCtx && this.audioCtx.state === 'suspended') {
+          this.audioCtx.resume().catch(() => {});
+        }
+      });
+    }
+
+    _ensureCtx() {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!this.audioCtx) this.audioCtx = new Ctx();
+      if (this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+      return this.audioCtx;
+    }
+
+    async _loadBuffer(src) {
+      if (!src) return null;
+      if (this.bufferCache.has(src)) return this.bufferCache.get(src);
+      if (this.loadingPromises.has(src)) return this.loadingPromises.get(src);
+      const ctx = this._ensureCtx();
+      if (!ctx) return null;
+
+      const p = fetch(src)
+        .then((r) => {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.arrayBuffer();
+        })
+        .then((ab) => new Promise((resolve, reject) => {
+          // Callback form works on both older and modern Safari/WebKit
+          const maybePromise = ctx.decodeAudioData(ab.slice(0), resolve, reject);
+          if (maybePromise && typeof maybePromise.then === 'function') {
+            maybePromise.then(resolve, reject);
+          }
+        }))
+        .then((buf) => {
+          this.bufferCache.set(src, buf);
+          this.loadingPromises.delete(src);
+          return buf;
+        })
+        .catch(() => {
+          this.loadingPromises.delete(src);
+          return null;
+        });
+
+      this.loadingPromises.set(src, p);
+      return p;
+    }
+
+    async _playViaWebAudio(src, { loop = false, channel = 'fx' } = {}) {
+      const ctx = this._ensureCtx();
+      if (!ctx) return false;
+      try {
+        if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+        const buf = await this._loadBuffer(src);
+        if (!buf) return false;
+
+        if (channel === 'ring') this._stopWebAudioRing();
+        if (channel === 'preview') this._stopWebAudioPreview();
+
+        const source = ctx.createBufferSource();
+        source.buffer = buf;
+        source.loop = !!loop;
+        const gain = ctx.createGain();
+        gain.gain.value = 1.0;
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        source.start(0);
+
+        if (channel === 'ring') this.activeRingSource = source;
+        if (channel === 'preview') this.activePreviewSource = source;
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    _stopWebAudioRing() {
+      if (this.activeRingSource) {
+        try { this.activeRingSource.stop(); } catch (_) {}
+        try { this.activeRingSource.disconnect(); } catch (_) {}
+        this.activeRingSource = null;
+      }
+    }
+
+    _stopWebAudioPreview() {
+      if (this.activePreviewSource) {
+        try { this.activePreviewSource.stop(); } catch (_) {}
+        try { this.activePreviewSource.disconnect(); } catch (_) {}
+        this.activePreviewSource = null;
+      }
     }
 
     getSelectedRingtoneId() {
@@ -153,6 +237,8 @@
 
     setSelectedRingtoneId(id) {
       localStorage.setItem('mvt_ringtone_id', id);
+      const t = this.getRingtoneObj(id);
+      if (t) this._loadBuffer(t.src);
     }
 
     getRingtoneObj(id) {
@@ -166,6 +252,8 @@
 
     setSelectedMsgToneId(id) {
       localStorage.setItem('mvt_msg_tone_id', id);
+      const t = this.getMsgToneObj(id);
+      if (t) this._loadBuffer(t.src);
     }
 
     getMsgToneObj(id) {
@@ -201,29 +289,31 @@
 
     startRingtone() {
       this.stopPreview();
+      this.stopRingtone();
       const tone = this.getRingtoneObj();
-      this._safePlay(this.ringAudio, tone.src, true);
+      this._playViaWebAudio(tone.src, { loop: true, channel: 'ring' }).then((ok) => {
+        if (!ok) this._safePlay(this.ringAudio, tone.src, true);
+      });
     }
 
     stopRingtone() {
+      this._stopWebAudioRing();
       this._safeStop(this.ringAudio);
     }
 
     _playRingbackPulse() {
       try {
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        if (!Ctx) return;
-        if (!this.audioCtx) this.audioCtx = new Ctx();
-        if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
-        const now = this.audioCtx.currentTime;
-        const gain = this.audioCtx.createGain();
+        const ctx = this._ensureCtx();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const gain = ctx.createGain();
         gain.gain.setValueAtTime(0.001, now);
         gain.gain.exponentialRampToValueAtTime(0.14, now + 0.03);
         gain.gain.setValueAtTime(0.14, now + 0.95);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 1.05);
-        gain.connect(this.audioCtx.destination);
+        gain.connect(ctx.destination);
         [440, 480].forEach((freq) => {
-          const osc = this.audioCtx.createOscillator();
+          const osc = ctx.createOscillator();
           osc.type = 'sine';
           osc.frequency.value = freq;
           osc.connect(gain);
@@ -248,21 +338,28 @@
 
     previewSound(src) {
       this.stopPreview();
-      this._safePlay(this.previewAudio, src, false);
+      this._playViaWebAudio(src, { loop: false, channel: 'preview' }).then((ok) => {
+        if (!ok) this._safePlay(this.previewAudio, src, false);
+      });
     }
 
     stopPreview() {
+      this._stopWebAudioPreview();
       this._safeStop(this.previewAudio);
     }
 
     playMessageTone() {
       if (localStorage.getItem('mvt_mute_msg') === '1') return;
       const tone = this.getMsgToneObj();
-      this._safePlay(this.fxAudio, tone.src, false);
+      this._playViaWebAudio(tone.src, { loop: false, channel: 'fx' }).then((ok) => {
+        if (!ok) this._safePlay(this.fxAudio, tone.src, false);
+      });
     }
 
     playAlertTone() {
-      this._safePlay(this.alertAudio, ALERT_SOUND_SRC, false);
+      this._playViaWebAudio(ALERT_SOUND_SRC, { loop: false, channel: 'fx' }).then((ok) => {
+        if (!ok) this._safePlay(this.alertAudio, ALERT_SOUND_SRC, false);
+      });
     }
   }
 
