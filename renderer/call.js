@@ -14,6 +14,7 @@
       this.currentPeerId = null;
       this.currentPeerName = '';
       this.pendingOffer = null;
+      this.pendingIceCandidates = [];
       this.isVideo = true;
       this.micEnabled = true;
       this.camEnabled = true;
@@ -24,18 +25,53 @@
       this.remoteVideoEl = document.getElementById('remoteVideo');
     }
 
+    async _acquireMedia(withVideo) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Trình duyệt/ứng dụng chưa hỗ trợ Micro/Camera (cần HTTPS hoặc ứng dụng gốc).');
+      }
+      try {
+        return await navigator.mediaDevices.getUserMedia({ audio: true, video: withVideo });
+      } catch (err) {
+        // If webcam is missing/busy during a video call, fall back to audio-only
+        if (withVideo) {
+          try {
+            const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            this.isVideo = false;
+            return audioOnly;
+          } catch (_) {}
+        }
+        // If no mic/camera hardware exists on PC, allow receive-only call
+        if (err && (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError')) {
+          this.isVideo = false;
+          return new MediaStream();
+        }
+        throw err;
+      }
+    }
+
+    async _flushIceCandidates() {
+      if (!this.pc || !this.pc.remoteDescription) return;
+      const queued = this.pendingIceCandidates.splice(0);
+      for (const cand of queued) {
+        await this.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+      }
+    }
+
     async startCall(targetUserId, targetName, withVideo = true) {
+      if (this.pc) {
+        alert('Bạn đang có một cuộc gọi khác.');
+        return;
+      }
       this.currentPeerId = targetUserId;
       this.currentPeerName = targetName;
       this.isVideo = withVideo;
+      this.pendingIceCandidates = [];
 
       try {
-        this.localStream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: withVideo,
-        });
+        this.localStream = await this._acquireMedia(withVideo);
       } catch (err) {
         alert('Không thể truy cập Micro/Camera: ' + err.message);
+        this.currentPeerId = null;
         return;
       }
 
@@ -43,20 +79,23 @@
       this.localStream.getTracks().forEach((track) => this.pc.addTrack(track, this.localStream));
       this.localVideoEl.srcObject = this.localStream;
 
-      const offer = await this.pc.createOffer();
+      const offer = await this.pc.createOffer({
+        offerToReceiveAudio: true,
+        offerToReceiveVideo: true,
+      });
       await this.pc.setLocalDescription(offer);
 
       this.sendSignal({
         type: 'call-invite',
         targetUserId,
-        withVideo,
+        withVideo: this.isVideo,
         offer,
       });
 
       this.onCallStateChange({
         status: 'calling',
         peerName: targetName,
-        withVideo,
+        withVideo: this.isVideo,
       });
     }
 
@@ -66,6 +105,7 @@
         return;
       }
       this.pendingOffer = msg;
+      this.pendingIceCandidates = [];
       this.onCallStateChange({
         status: 'incoming',
         peerId: msg.fromUserId,
@@ -83,13 +123,12 @@
       this.isVideo = !!withVideo;
 
       try {
-        this.localStream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: this.isVideo,
-        });
+        this.localStream = await this._acquireMedia(this.isVideo);
       } catch (err) {
         alert('Không thể mở Micro/Camera: ' + err.message);
-        this.rejectIncomingCall();
+        this.sendSignal({ type: 'call-reject', targetUserId: fromUserId });
+        this.currentPeerId = null;
+        this.onCallStateChange({ status: 'idle' });
         return;
       }
 
@@ -98,6 +137,7 @@
       this.localVideoEl.srcObject = this.localStream;
 
       await this.pc.setRemoteDescription(new RTCSessionDescription(offer));
+      await this._flushIceCandidates();
       const answer = await this.pc.createAnswer();
       await this.pc.setLocalDescription(answer);
 
@@ -119,12 +159,14 @@
       if (!this.pendingOffer) return;
       this.sendSignal({ type: 'call-reject', targetUserId: this.pendingOffer.fromUserId });
       this.pendingOffer = null;
+      this.pendingIceCandidates = [];
       this.onCallStateChange({ status: 'idle' });
     }
 
     async handleCallAccept(msg) {
       if (!this.pc) return;
       await this.pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
+      await this._flushIceCandidates();
       this._startTimer();
       this.onCallStateChange({
         status: 'active',
@@ -134,8 +176,11 @@
     }
 
     async handleIceCandidate(msg) {
-      if (this.pc && msg.candidate) {
+      if (!msg.candidate) return;
+      if (this.pc && this.pc.remoteDescription) {
         await this.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+      } else {
+        this.pendingIceCandidates.push(msg.candidate);
       }
     }
 
@@ -194,6 +239,7 @@
       this.remoteVideoEl.srcObject = null;
       this.currentPeerId = null;
       this.pendingOffer = null;
+      this.pendingIceCandidates = [];
       this.onCallStateChange({ status: 'idle' });
     }
 
@@ -203,7 +249,15 @@
       this.remoteVideoEl.srcObject = this.remoteStream;
 
       this.pc.ontrack = (event) => {
-        event.streams[0].getTracks().forEach((track) => this.remoteStream.addTrack(track));
+        const tracks = (event.streams && event.streams[0])
+          ? event.streams[0].getTracks()
+          : (event.track ? [event.track] : []);
+        tracks.forEach((track) => {
+          if (!this.remoteStream.getTracks().some((t) => t.id === track.id)) {
+            this.remoteStream.addTrack(track);
+          }
+        });
+        this.remoteVideoEl.play().catch(() => {});
       };
 
       this.pc.onicecandidate = (e) => {

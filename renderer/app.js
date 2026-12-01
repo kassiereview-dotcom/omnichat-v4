@@ -231,7 +231,7 @@
         loginModal.classList.add('hidden');
         appShell.classList.remove('hidden');
         renderSidebar();
-        if (!appState.activeRoom && appState.rooms.length > 0) selectGroupRoom(appState.rooms[0]);
+        if (!appState.activeRoom && appState.rooms.length > 0) selectGroupRoom(appState.rooms[0], false);
       } else if (msg.type === 'users-update') {
         appState.users = msg.users || [];
         renderSidebar();
@@ -361,19 +361,20 @@
     }
   }
 
-  function selectGroupRoom(room) {
+  function selectGroupRoom(room, openMobile = true) {
     appState.activeRoom = { type: 'group', roomId: room.roomId, name: room.name };
     activeAvatar.textContent = '#';
     activeRoomTitle.textContent = room.name;
     activeRoomSub.textContent = `Nhóm chat E2EE · ${(room.members || []).length} thành viên`;
-    btnVoiceCall.disabled = true;
-    btnVideoCall.disabled = true;
+    btnVoiceCall.disabled = false;
+    btnVideoCall.disabled = false;
+    if (openMobile) appShell.classList.add('mobile-chat-open');
     renderSidebar();
     sendWs({ type: 'get-history', roomId: room.roomId });
     renderMessages();
   }
 
-  function selectDmUser(user) {
+  function selectDmUser(user, openMobile = true) {
     const rId = dmRoomId(appState.userId, user.userId);
     appState.activeRoom = { type: 'dm', roomId: rId, name: user.displayName, peerUserId: user.userId };
     activeAvatar.textContent = initials(user.displayName);
@@ -383,6 +384,7 @@
       : 'Ngoại tuyến · Gửi file qua máy chủ riêng để nhận khi online';
     btnVoiceCall.disabled = false;
     btnVideoCall.disabled = false;
+    if (openMobile) appShell.classList.add('mobile-chat-open');
     renderSidebar();
     sendWs({ type: 'get-history', roomId: rId });
     renderMessages();
@@ -453,6 +455,9 @@
       const video = document.createElement('video');
       video.className = 'inline-video';
       video.controls = true;
+      video.playsInline = true;
+      video.setAttribute('playsinline', '');
+      video.setAttribute('webkit-playsinline', '');
       video.preload = 'metadata';
       video.src = fullUrl;
       card.appendChild(video);
@@ -876,16 +881,33 @@
   document.getElementById('btnCancelGroup').addEventListener('click', () => groupModal.classList.add('hidden'));
   document.getElementById('btnConfirmGroup').addEventListener('click', confirmCreateGroup);
 
-  btnVoiceCall.addEventListener('click', () => {
+  function triggerCall(withVideo) {
     if (appState.activeRoom && appState.activeRoom.peerUserId) {
-      callMgr.startCall(appState.activeRoom.peerUserId, appState.activeRoom.name, false);
+      callMgr.startCall(appState.activeRoom.peerUserId, appState.activeRoom.name, withVideo);
+      return;
     }
-  });
-  btnVideoCall.addEventListener('click', () => {
-    if (appState.activeRoom && appState.activeRoom.peerUserId) {
-      callMgr.startCall(appState.activeRoom.peerUserId, appState.activeRoom.name, true);
+    const onlineOthers = appState.users.filter((u) => u.userId !== appState.userId && u.online);
+    if (onlineOthers.length === 1) {
+      const peer = onlineOthers[0];
+      selectDmUser(peer);
+      callMgr.startCall(peer.userId, peer.displayName, withVideo);
+    } else if (onlineOthers.length > 1) {
+      appShell.classList.remove('mobile-chat-open');
+      alert('Gọi thoại/Video là cuộc gọi 1-1. Vui lòng chọn trực tiếp người cần gọi ở mục NGƯỜI DÙNG (CHAT 1-1 & P2P).');
+    } else {
+      alert('Hiện chưa có người dùng nào khác đang trực tuyến để gọi.');
     }
-  });
+  }
+
+  btnVoiceCall.addEventListener('click', () => triggerCall(false));
+  btnVideoCall.addEventListener('click', () => triggerCall(true));
+
+  const btnMobileBack = document.getElementById('btnMobileBack');
+  if (btnMobileBack) {
+    btnMobileBack.addEventListener('click', () => {
+      appShell.classList.remove('mobile-chat-open');
+    });
+  }
   document.getElementById('btnAcceptCall').addEventListener('click', () => callMgr.acceptIncomingCall());
   document.getElementById('btnRejectCall').addEventListener('click', () => callMgr.rejectIncomingCall());
   document.getElementById('btnEndCall').addEventListener('click', () => callMgr.endCall(true));

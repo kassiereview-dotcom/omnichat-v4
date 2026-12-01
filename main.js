@@ -11,6 +11,16 @@ let cfProcess = null;
 let activePublicUrl = null;
 let activeTunnelType = null;
 
+// Ignore transient client socket abort errors so video streaming / mobile disconnects never crash the app
+process.on('uncaughtException', (err) => {
+  const code = err && err.code;
+  if (['ECONNABORTED', 'ECONNRESET', 'EPIPE', 'ERR_STREAM_DESTROYED', 'ECANCELED'].includes(code)) {
+    console.warn('[OmniChat] Ignored transient socket error:', code);
+    return;
+  }
+  console.error('[OmniChat] Uncaught exception:', err);
+});
+
 const settingsPath = path.join(app.getPath('userData'), 'omnichat-settings.json');
 function loadSettings() {
   try {

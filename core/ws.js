@@ -20,7 +20,9 @@ class WSConnection extends EventEmitter {
     socket.on('data', (chunk) => this._onData(chunk));
     socket.on('close', () => this._handleClose());
     socket.on('error', (err) => {
-      this.emit('error', err);
+      if (this.listenerCount('error') > 0) {
+        this.emit('error', err);
+      }
       this._handleClose();
     });
   }
@@ -113,7 +115,7 @@ class WSConnection extends EventEmitter {
   }
 
   _sendFrame(opcode, dataBuffer) {
-    if (!this.isOpen || this.socket.destroyed) return;
+    if (!this.isOpen || !this.socket || this.socket.destroyed || !this.socket.writable) return;
     const len = dataBuffer.length;
     let header;
     if (len < 126) {
@@ -131,7 +133,13 @@ class WSConnection extends EventEmitter {
       header[1] = 127;
       header.writeBigUInt64BE(BigInt(len), 2);
     }
-    this.socket.write(Buffer.concat([header, dataBuffer]));
+    try {
+      this.socket.write(Buffer.concat([header, dataBuffer]), (err) => {
+        if (err) this._handleClose();
+      });
+    } catch (_) {
+      this._handleClose();
+    }
   }
 
   send(data) {

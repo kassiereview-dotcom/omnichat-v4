@@ -286,13 +286,25 @@ class FileStore {
         'Content-Range': `bytes ${start}-${end}/${total}`,
         'Content-Length': chunkLen,
       });
-      fs.createReadStream(filePath, { start, end }).pipe(res);
+      const stream = fs.createReadStream(filePath, { start, end });
+      stream.on('error', () => {
+        if (!res.headersSent) res.writeHead(500);
+        res.destroy();
+      });
+      res.on('close', () => stream.destroy());
+      stream.pipe(res);
     } else {
       res.writeHead(200, {
         ...commonHeaders,
         'Content-Length': total,
       });
-      fs.createReadStream(filePath).pipe(res);
+      const stream = fs.createReadStream(filePath);
+      stream.on('error', () => {
+        if (!res.headersSent) res.writeHead(500);
+        res.destroy();
+      });
+      res.on('close', () => stream.destroy());
+      stream.pipe(res);
     }
   }
 }

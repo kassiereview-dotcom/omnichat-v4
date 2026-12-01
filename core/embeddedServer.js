@@ -91,17 +91,31 @@ function startEmbeddedServer(options = {}) {
     const sockets = onlineSockets.get(userId);
     if (!sockets) return false;
     const text = JSON.stringify(payload);
-    for (const ws of sockets) {
-      if (ws.isOpen) ws.send(text);
+    let sent = false;
+    for (const ws of Array.from(sockets)) {
+      if (ws.isOpen) {
+        try {
+          ws.send(text);
+          sent = true;
+        } catch (_) {
+          try { ws.close(); } catch (__) {}
+        }
+      }
     }
-    return sockets.size > 0;
+    return sent;
   }
 
   function broadcast(payload, excludeWs = null) {
     const text = JSON.stringify(payload);
     for (const sockets of onlineSockets.values()) {
-      for (const ws of sockets) {
-        if (ws.isOpen && ws !== excludeWs) ws.send(text);
+      for (const ws of Array.from(sockets)) {
+        if (ws.isOpen && ws !== excludeWs) {
+          try {
+            ws.send(text);
+          } catch (_) {
+            try { ws.close(); } catch (__) {}
+          }
+        }
       }
     }
   }
@@ -237,6 +251,7 @@ function startEmbeddedServer(options = {}) {
   const wss = new SimpleWSServer(httpServer);
 
   wss.on('connection', (ws) => {
+    ws.on('error', () => {});
     ws.on('message', (raw) => {
       let msg;
       try {
