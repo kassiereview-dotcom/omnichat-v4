@@ -1277,9 +1277,32 @@
   // Alert / Nudge Button (#5 Sound) + Dynamic Island Toast + Screen Shake
   // =========================================================================
   let alertToastTimer = null;
+  let alert2RestoreTimer = null;
+  function restoreFromAlert2Wallpaper() {
+    if (alert2RestoreTimer) {
+      clearTimeout(alert2RestoreTimer);
+      alert2RestoreTimer = null;
+    }
+    const chatPane = document.querySelector('.chat-pane');
+    if (chatPane && chatPane.getAttribute('data-wallpaper') === 'alert2_temp' && window.MVTStudio && window.MVTStudio.appearance) {
+      window.MVTStudio.appearance.applyWallpaper(window.MVTStudio.appearance.getWallpaperId());
+    }
+  }
+
   function triggerIncomingAlertBanner(fromName, variant = 1) {
+    if (variant === 2) {
+      const chatPane = document.querySelector('.chat-pane');
+      if (chatPane) {
+        chatPane.setAttribute('data-wallpaper', 'alert2_temp');
+        chatPane.style.removeProperty('--custom-chat-bg');
+      }
+      if (alert2RestoreTimer) clearTimeout(alert2RestoreTimer);
+      // Fallback safety timer (~25.5s) in case audio is muted/blocked on device
+      alert2RestoreTimer = setTimeout(restoreFromAlert2Wallpaper, 25500);
+    }
+
     if (window.MVTStudio && window.MVTStudio.audio) {
-      window.MVTStudio.audio.playAlertTone(variant);
+      window.MVTStudio.audio.playAlertTone(variant, variant === 2 ? restoreFromAlert2Wallpaper : null);
     }
     const banner = document.getElementById('alertToastBanner');
     const titleEl = document.getElementById('alertToastTitle');

@@ -1060,6 +1060,17 @@ input[type="text"]:focus { border-color: var(--primary); }
 .chat-pane[data-wallpaper="custom"]::after {
   opacity: 0;
 }
+.chat-pane[data-wallpaper="alert2_temp"]::before {
+  background-image: url("alert2_bg.jpg");
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-color: #ffffff;
+  opacity: 0.94;
+}
+.chat-pane[data-wallpaper="alert2_temp"]::after {
+  opacity: 0;
+}
 
 /* Message Footer + Delete Button */
 .msg-bubble {

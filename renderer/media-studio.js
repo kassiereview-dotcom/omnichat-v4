@@ -188,7 +188,7 @@
       return p;
     }
 
-    async _playViaWebAudio(src, { loop = false, channel = 'fx' } = {}) {
+    async _playViaWebAudio(src, { loop = false, channel = 'fx', onEnded = null } = {}) {
       const ctx = this._ensureCtx();
       if (!ctx) return false;
       try {
@@ -206,6 +206,11 @@
         gain.gain.value = 1.0;
         source.connect(gain);
         gain.connect(ctx.destination);
+        if (typeof onEnded === 'function') {
+          source.onended = () => {
+            try { onEnded(); } catch (_) {}
+          };
+        }
         source.start(0);
 
         if (channel === 'ring') this.activeRingSource = source;
@@ -262,7 +267,7 @@
       return MESSAGE_TONES.find((m) => m.id === target) || MESSAGE_TONES[0];
     }
 
-    _safePlay(audioEl, src, loop = false) {
+    _safePlay(audioEl, src, loop = false, onEnded = null) {
       try {
         audioEl.pause();
         const absTarget = new URL(src, window.location.href).href;
@@ -271,14 +276,19 @@
         }
         audioEl.loop = !!loop;
         audioEl.volume = 1.0;
+        audioEl.onended = typeof onEnded === 'function' ? () => { try { onEnded(); } catch (_) {} } : null;
         try {
           if (audioEl.readyState > 0) audioEl.currentTime = 0;
         } catch (_) {}
         const p = audioEl.play();
         if (p && typeof p.catch === 'function') {
-          p.catch(() => {});
+          p.catch(() => {
+            if (typeof onEnded === 'function') setTimeout(onEnded, 5000);
+          });
         }
-      } catch (_) {}
+      } catch (_) {
+        if (typeof onEnded === 'function') setTimeout(onEnded, 5000);
+      }
     }
 
     _safeStop(audioEl) {
@@ -357,10 +367,16 @@
       });
     }
 
-    playAlertTone(variant = 1) {
+    playAlertTone(variant = 1, onEnded = null) {
       const src = variant === 2 ? ALERT_SOUND_2_SRC : ALERT_SOUND_SRC;
-      this._playViaWebAudio(src, { loop: false, channel: 'fx' }).then((ok) => {
-        if (!ok) this._safePlay(this.alertAudio, src, false);
+      let called = false;
+      const doneOnce = () => {
+        if (called) return;
+        called = true;
+        if (typeof onEnded === 'function') onEnded();
+      };
+      this._playViaWebAudio(src, { loop: false, channel: 'fx', onEnded: doneOnce }).then((ok) => {
+        if (!ok) this._safePlay(this.alertAudio, src, false, doneOnce);
       });
     }
   }
