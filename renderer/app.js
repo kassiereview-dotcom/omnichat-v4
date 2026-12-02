@@ -234,6 +234,7 @@
   function normalizeServerUrl(raw) {
     let s = String(raw || '').trim().replace(/\/+$/, '');
     if (!s) return '';
+    s = s.replace(/\/api\/health$/i, '').replace(/\/+$/, '');
     if (!/^https?:\/\//i.test(s)) {
       const isLocal = /^(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(s);
       s = (isLocal ? 'http://' : 'https://') + s;

@@ -26,12 +26,28 @@ process.on('uncaughtException', (err) => {
 const settingsPath = path.join(app.getPath('userData'), 'omnichat-settings.json');
 function loadSettings() {
   try {
-    return JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    const s = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    if (s.autoLaunch === undefined) s.autoLaunch = true;
+    return s;
   } catch (_) {
     return {
       port: 3000,
+      autoLaunch: true,
       storageDir: path.join(app.getPath('userData'), 'OmniChat_Storage'),
     };
+  }
+}
+
+function applyAutoLaunch(enabled) {
+  if (!app.isPackaged) return;
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: !!enabled,
+      path: process.execPath,
+      args: ['--hidden'],
+    });
+  } catch (err) {
+    console.warn('[MVT CHAT] Auto-launch error:', err && err.message);
   }
 }
 function saveSettings(s) {
@@ -144,11 +160,15 @@ async function bootApp() {
     });
   }
 
+  const startHidden = process.argv.includes('--hidden');
+  applyAutoLaunch(settings.autoLaunch !== false);
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 980,
     minHeight: 640,
+    show: !startHidden,
     title: 'MVT CHAT — Nhắn tin E2EE, Gọi Video & Gửi File Không Giới Hạn',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     backgroundColor: '#0b1120',
@@ -178,26 +198,40 @@ async function bootApp() {
     const trayImg = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
     tray = new Tray(trayImg);
     tray.setToolTip('MVT CHAT — Đang chạy ngầm (Nhấn để mở)');
-    const contextMenu = Menu.buildFromTemplate([
-      {
-        label: 'Mở MVT CHAT',
-        click: () => {
-          if (mainWindow) {
-            mainWindow.show();
-            mainWindow.focus();
-          }
+    const buildTrayMenu = () => {
+      const cur = loadSettings();
+      return Menu.buildFromTemplate([
+        {
+          label: 'Mở MVT CHAT',
+          click: () => {
+            if (mainWindow) {
+              mainWindow.show();
+              mainWindow.focus();
+            }
+          },
         },
-      },
-      { type: 'separator' },
-      {
-        label: 'Thoát hẳn MVT CHAT',
-        click: () => {
-          isQuitting = true;
-          app.quit();
+        {
+          label: 'Tự mở cùng Windows',
+          type: 'checkbox',
+          checked: cur.autoLaunch !== false,
+          click: (menuItem) => {
+            const next = loadSettings();
+            next.autoLaunch = !!menuItem.checked;
+            try { saveSettings(next); } catch (_) {}
+            applyAutoLaunch(next.autoLaunch);
+          },
         },
-      },
-    ]);
-    tray.setContextMenu(contextMenu);
+        { type: 'separator' },
+        {
+          label: 'Thoát hẳn MVT CHAT',
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          },
+        },
+      ]);
+    };
+    tray.setContextMenu(buildTrayMenu());
     tray.on('click', () => {
       if (mainWindow) {
         if (mainWindow.isVisible()) {
