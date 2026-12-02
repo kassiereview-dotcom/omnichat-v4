@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('omniNative', {
   // Host & 1-Click Internet Tunnel
   getHostInfo: () => ipcRenderer.invoke('host:get-info'),
   pickStorageDir: () => ipcRenderer.invoke('host:pick-storage-dir'),
+  deleteUser: (userId) => ipcRenderer.invoke('host:delete-user', userId),
   startTailscaleFunnel: () => ipcRenderer.invoke('tunnel:start-tailscale'),
   startCloudflareTunnel: () => ipcRenderer.invoke('tunnel:start-cloudflare'),
   stopTunnel: () => ipcRenderer.invoke('tunnel:stop'),

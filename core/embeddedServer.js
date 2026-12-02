@@ -845,6 +845,30 @@ function startEmbeddedServer(options = {}) {
         storageDir: STORAGE_DIR,
         httpServer,
         setPublicUrl: (u) => { currentPublicUrl = u; },
+        deleteUser: (targetUserId) => {
+          const uid = String(targetUserId || '').trim();
+          if (!uid || !state.users[uid]) return { ok: false, error: 'Không tìm thấy người dùng' };
+          const sockets = onlineSockets.get(uid);
+          if (sockets) {
+            for (const ws of Array.from(sockets)) {
+              try {
+                ws.send(JSON.stringify({ type: 'force-deleted', userId: uid }));
+                ws.close();
+              } catch (_) {}
+            }
+            onlineSockets.delete(uid);
+          }
+          pendingCalls.delete(uid);
+          delete state.users[uid];
+          for (const room of Object.values(state.rooms)) {
+            if (Array.isArray(room.members)) {
+              room.members = room.members.filter((m) => m !== uid);
+            }
+          }
+          scheduleSaveState();
+          broadcast({ type: 'users-update', users: getOnlineUserList() });
+          return { ok: true, userId: uid };
+        },
         close: () => {
           clearInterval(pingInterval);
           httpServer.close();

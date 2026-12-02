@@ -505,6 +505,14 @@
         callMgr.endCall(false);
       } else if (msg.type === 'call-end') {
         callMgr.endCall(false);
+      } else if (msg.type === 'force-deleted') {
+        localStorage.setItem('mvt_auto_login', '0');
+        alert('Tài khoản của bạn đã bị máy chủ gỡ bỏ.');
+        if (appState.ws) appState.ws.close();
+        appShell.classList.add('hidden');
+        loginModal.classList.remove('hidden');
+        btnConnect.disabled = false;
+        btnConnect.textContent = 'Vào MVT CHAT ngay';
       } else if (msg.type === 'peer-offline') {
         if (msg.originalType === 'call-invite') {
           if (msg.pushSent) {
@@ -599,6 +607,14 @@
       groupList.appendChild(item);
     }
 
+    const isHostPc = !!(
+      window.omniNative &&
+      window.omniNative.isElectron &&
+      typeof window.omniNative.deleteUser === 'function' &&
+      window.location.protocol === 'file:' &&
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(appState.serverUrl || '')
+    );
+
     userList.innerHTML = '';
     for (const u of appState.users) {
       if (u.userId === appState.userId) continue;
@@ -612,9 +628,28 @@
           <span class="presence-badge ${u.online ? 'online' : ''}"></span>
         </div>
         <div class="conv-meta">
-          <div class="conv-name">${escapeHtml(u.displayName)}</div>
+          <div class="conv-name">${escapeHtml(u.displayName)} <span class="muted-id">@${escapeHtml(u.userId)}</span></div>
           <div class="conv-sub">${u.online ? 'Đang hoạt động · P2P & Call' : (u.hasPush ? '🔔 Chờ đánh thức qua Push' : 'Ngoại tuyến (Gửi qua Server)')}</div>
         </div>`;
+      if (isHostPc) {
+        const delBtn = document.createElement('button');
+        delBtn.className = 'conv-del-btn';
+        delBtn.title = `Xóa người dùng ${u.userId} khỏi máy chủ`;
+        delBtn.textContent = '🗑️';
+        delBtn.onclick = async (e) => {
+          e.stopPropagation();
+          if (!confirm(`Xóa tài khoản "${u.displayName}" (@${u.userId}) khỏi máy chủ PC?`)) return;
+          const res = await window.omniNative.deleteUser(u.userId);
+          if (res && res.ok) {
+            if (appState.activeRoom && appState.activeRoom.peerUserId === u.userId && appState.rooms.length > 0) {
+              selectGroupRoom(appState.rooms[0], false);
+            }
+          } else {
+            alert('Không xóa được: ' + ((res && res.error) || 'Lỗi không xác định'));
+          }
+        };
+        item.appendChild(delBtn);
+      }
       item.onclick = () => selectDmUser(u);
       userList.appendChild(item);
     }

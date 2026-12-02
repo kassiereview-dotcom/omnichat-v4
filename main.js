@@ -500,6 +500,13 @@ ipcMain.handle('shell:open-external', async (_e, url) => {
   return true;
 });
 
+ipcMain.handle('host:delete-user', async (_e, targetUserId) => {
+  if (!serverHandle || typeof serverHandle.deleteUser !== 'function') {
+    return { ok: false, error: 'Máy chủ nội bộ chưa chạy trên máy này' };
+  }
+  return serverHandle.deleteUser(targetUserId);
+});
+
 ipcMain.handle('app:load-remote', async (_e, targetUrl) => {
   const clean = String(targetUrl || '').trim();
   if (!/^https?:\/\//i.test(clean)) return { ok: false, error: 'URL không hợp lệ' };
