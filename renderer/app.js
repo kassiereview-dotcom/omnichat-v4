@@ -11,6 +11,22 @@
     window.MVTStudio.appearance.init();
   }
 
+  // Pick up client handoff params from URL hash when Electron switches to remote origin
+  try {
+    if (window.location.hash && window.location.hash.includes('mvt_uid=')) {
+      const hp = new URLSearchParams(window.location.hash.slice(1));
+      const hName = hp.get('mvt_name');
+      const hUid = hp.get('mvt_uid');
+      if (hName && hUid) {
+        localStorage.setItem('omnichat_display_name', hName);
+        localStorage.setItem('omnichat_user_id', hUid);
+        localStorage.setItem('omnichat_server_url', window.location.origin);
+        localStorage.setItem('mvt_auto_login', '1');
+      }
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  } catch (_) {}
+
   const defaultOrigin =
     window.location && /^https?:/.test(window.location.protocol)
       ? window.location.origin
@@ -215,10 +231,21 @@
     },
   });
 
+  function normalizeServerUrl(raw) {
+    let s = String(raw || '').trim().replace(/\/+$/, '');
+    if (!s) return '';
+    if (!/^https?:\/\//i.test(s)) {
+      const isLocal = /^(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(s);
+      s = (isLocal ? 'http://' : 'https://') + s;
+    }
+    return s;
+  }
+
   async function connectToServer() {
     const displayName = inputDisplayName.value.trim();
     const userId = inputUserId.value.trim().replace(/\s+/g, '_');
-    const serverUrl = inputServerUrl.value.trim().replace(/\/+$/, '');
+    const serverUrl = normalizeServerUrl(inputServerUrl.value);
+    inputServerUrl.value = serverUrl;
 
     if (!displayName || !userId || !serverUrl) {
       loginError.textContent = 'Vui lòng nhập đầy đủ Tên hiển thị, Mã tài khoản và Địa chỉ máy chủ.';
@@ -232,8 +259,18 @@
 
     try {
       const publicKeyJwk = await cryptoMgr.initIdentity(userId);
-      const healthRes = await fetch(`${serverUrl}/api/health`);
-      if (!healthRes.ok) throw new Error('Máy chủ không phản hồi');
+      const ctrl = new AbortController();
+      const fetchTimer = setTimeout(() => ctrl.abort(), 8000);
+      let healthRes;
+      try {
+        healthRes = await fetch(`${serverUrl}/api/health`, {
+          cache: 'no-store',
+          signal: ctrl.signal,
+        });
+      } finally {
+        clearTimeout(fetchTimer);
+      }
+      if (!healthRes.ok) throw new Error(`Máy chủ phản hồi HTTP ${healthRes.status}`);
       const health = await healthRes.json();
 
       appState.displayName = displayName;
@@ -249,7 +286,10 @@
 
       openWebSocket(publicKeyJwk);
     } catch (err) {
-      loginError.textContent = 'Không kết nối được tới máy chủ: ' + err.message;
+      const msg = err && err.name === 'AbortError'
+        ? 'Quá thời gian chờ máy chủ (8 giây). Kiểm tra lại link hoặc mạng.'
+        : (err && err.message ? err.message : String(err));
+      loginError.textContent = 'Không kết nối được tới máy chủ: ' + msg;
       loginError.classList.remove('hidden');
       btnConnect.disabled = false;
       btnConnect.textContent = 'Vào MVT CHAT ngay';
@@ -303,6 +343,49 @@
     const ws = new WebSocket(wsUrl);
     appState.ws = ws;
 
+    let handshakeDone = false;
+    const isLoggingIn = !loginModal.classList.contains('hidden');
+    const wsHandshakeTimer = isLoggingIn
+      ? setTimeout(() => {
+          if (handshakeDone || appState.ws !== ws) return;
+          try { ws.close(); } catch (_) {}
+          handleLoginWsFailure('Quá thời gian chờ WebSocket (wss://).');
+        }, 6500)
+      : null;
+
+    function handleLoginWsFailure(reason) {
+      if (handshakeDone) return;
+      handshakeDone = true;
+      if (wsHandshakeTimer) clearTimeout(wsHandshakeTimer);
+      const isRemote = !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(appState.serverUrl);
+      if (
+        isRemote &&
+        window.location.protocol === 'file:' &&
+        window.omniNative &&
+        typeof window.omniNative.openRemoteInApp === 'function'
+      ) {
+        btnConnect.textContent = 'Đang chuyển sang chế độ kết nối trực tiếp...';
+        const target = `${appState.serverUrl}/#mvt_name=${encodeURIComponent(appState.displayName)}&mvt_uid=${encodeURIComponent(appState.userId)}`;
+        window.omniNative.openRemoteInApp(target).catch(() => {
+          loginError.textContent = reason + ' Không mở được WebSocket.';
+          loginError.classList.remove('hidden');
+          btnConnect.disabled = false;
+          btnConnect.textContent = 'Vào MVT CHAT ngay';
+        });
+        return;
+      }
+      loginError.textContent = reason + ' Vui lòng kiểm tra kết nối mạng hoặc link máy chủ.';
+      loginError.classList.remove('hidden');
+      btnConnect.disabled = false;
+      btnConnect.textContent = 'Vào MVT CHAT ngay';
+    }
+
+    ws.onerror = () => {
+      if (!loginModal.classList.contains('hidden')) {
+        handleLoginWsFailure('Lỗi kết nối WebSocket.');
+      }
+    };
+
     ws.onopen = () => {
       wsStatusDot.className = 'status-dot online';
       sidebarServerLabel.textContent = 'Đã kết nối · E2EE Bật';
@@ -321,6 +404,8 @@
     ws.onmessage = async (event) => {
       const msg = JSON.parse(event.data);
       if (msg.type === 'init') {
+        handshakeDone = true;
+        if (wsHandshakeTimer) clearTimeout(wsHandshakeTimer);
         appState.users = msg.users || [];
         appState.rooms = msg.rooms || [];
         appState.iceServers = msg.iceServers || appState.iceServers;
@@ -436,6 +521,10 @@
 
     ws.onclose = () => {
       if (appState.ws !== ws) return;
+      if (!loginModal.classList.contains('hidden')) {
+        handleLoginWsFailure('WebSocket bị đóng khi đang đăng nhập.');
+        return;
+      }
       wsStatusDot.className = 'status-dot offline';
       sidebarServerLabel.textContent = 'Mất kết nối · Đang tự động nối lại...';
       if (reconnectTimer) clearTimeout(reconnectTimer);

@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('omniNative', {
   startCloudflareTunnel: () => ipcRenderer.invoke('tunnel:start-cloudflare'),
   stopTunnel: () => ipcRenderer.invoke('tunnel:stop'),
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
+  openRemoteInApp: (url) => ipcRenderer.invoke('app:load-remote', url),
+  backToLocalApp: () => ipcRenderer.invoke('app:load-local'),
 
   // Unlimited Streaming Disk I/O
   pickFiles: () => ipcRenderer.invoke('dialog:pick-files'),

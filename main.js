@@ -466,6 +466,22 @@ ipcMain.handle('shell:open-external', async (_e, url) => {
   return true;
 });
 
+ipcMain.handle('app:load-remote', async (_e, targetUrl) => {
+  const clean = String(targetUrl || '').trim();
+  if (!/^https?:\/\//i.test(clean)) return { ok: false, error: 'URL không hợp lệ' };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    await mainWindow.loadURL(clean);
+  }
+  return { ok: true };
+});
+
+ipcMain.handle('app:load-local', async () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    await mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  }
+  return { ok: true };
+});
+
 // ============================================================
 // Native Streaming File I/O IPC (handles 10GB-100GB+ files with minimal RAM)
 // ============================================================
