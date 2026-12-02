@@ -192,56 +192,62 @@ async function bootApp() {
     }
   });
 
-  // Create Windows System Tray icon
+  // Create Windows System Tray icon (use .ico buffer directly so Windows Shell_NotifyIcon never fails inside asar)
   try {
-    const iconPath = path.join(__dirname, 'assets', 'icon.png');
-    const trayImg = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
-    tray = new Tray(trayImg);
-    tray.setToolTip('MVT CHAT — Đang chạy ngầm (Nhấn để mở)');
-    const buildTrayMenu = () => {
-      const cur = loadSettings();
-      return Menu.buildFromTemplate([
-        {
-          label: 'Mở MVT CHAT',
-          click: () => {
-            if (mainWindow) {
-              mainWindow.show();
-              mainWindow.focus();
-            }
+    const icoPath = path.join(__dirname, 'assets', 'icon.ico');
+    const pngPath = path.join(__dirname, 'assets', 'icon.png');
+    let trayImg = fs.existsSync(icoPath) ? nativeImage.createFromPath(icoPath) : nativeImage.createFromPath(pngPath);
+    if (trayImg.isEmpty() && fs.existsSync(pngPath)) {
+      trayImg = nativeImage.createFromBuffer(fs.readFileSync(pngPath)).resize({ width: 16, height: 16 });
+    }
+    if (!trayImg.isEmpty()) {
+      tray = new Tray(trayImg);
+      tray.setToolTip('MVT CHAT — Đang chạy ngầm (Nhấn để mở)');
+      const buildTrayMenu = () => {
+        const cur = loadSettings();
+        return Menu.buildFromTemplate([
+          {
+            label: 'Mở MVT CHAT',
+            click: () => {
+              if (mainWindow) {
+                mainWindow.show();
+                mainWindow.focus();
+              }
+            },
           },
-        },
-        {
-          label: 'Tự mở cùng Windows',
-          type: 'checkbox',
-          checked: cur.autoLaunch !== false,
-          click: (menuItem) => {
-            const next = loadSettings();
-            next.autoLaunch = !!menuItem.checked;
-            try { saveSettings(next); } catch (_) {}
-            applyAutoLaunch(next.autoLaunch);
+          {
+            label: 'Tự mở cùng Windows',
+            type: 'checkbox',
+            checked: cur.autoLaunch !== false,
+            click: (menuItem) => {
+              const next = loadSettings();
+              next.autoLaunch = !!menuItem.checked;
+              try { saveSettings(next); } catch (_) {}
+              applyAutoLaunch(next.autoLaunch);
+            },
           },
-        },
-        { type: 'separator' },
-        {
-          label: 'Thoát hẳn MVT CHAT',
-          click: () => {
-            isQuitting = true;
-            app.quit();
+          { type: 'separator' },
+          {
+            label: 'Thoát hẳn MVT CHAT',
+            click: () => {
+              isQuitting = true;
+              app.quit();
+            },
           },
-        },
-      ]);
-    };
-    tray.setContextMenu(buildTrayMenu());
-    tray.on('click', () => {
-      if (mainWindow) {
-        if (mainWindow.isVisible()) {
-          mainWindow.focus();
-        } else {
-          mainWindow.show();
-          mainWindow.focus();
+        ]);
+      };
+      tray.setContextMenu(buildTrayMenu());
+      tray.on('click', () => {
+        if (mainWindow) {
+          if (mainWindow.isVisible()) {
+            mainWindow.focus();
+          } else {
+            mainWindow.show();
+            mainWindow.focus();
+          }
         }
-      }
-    });
+      });
+    }
   } catch (err) {
     console.warn('[MVT CHAT] Tray init skipped:', err && err.message);
   }
@@ -256,6 +262,8 @@ if (!gotTheLock) {
       if (!mainWindow.isVisible()) mainWindow.show();
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
+      mainWindow.setAlwaysOnTop(true);
+      mainWindow.setAlwaysOnTop(false);
     }
   });
 
