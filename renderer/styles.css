@@ -990,6 +990,11 @@ input[type="text"]:focus { border-color: var(--primary); }
   border-color: rgba(255, 69, 58, 0.35) !important;
 }
 .alert-nudge-btn:hover { background: rgba(255, 69, 58, 0.32) !important; }
+.alert-nudge-2-btn {
+  background: rgba(245, 158, 11, 0.16) !important;
+  border-color: rgba(245, 158, 11, 0.38) !important;
+}
+.alert-nudge-2-btn:hover { background: rgba(245, 158, 11, 0.34) !important; }
 
 /* Telegram-Style Patterned Wallpapers */
 .chat-pane::before {

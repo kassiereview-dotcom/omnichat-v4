@@ -27,6 +27,7 @@
   ];
 
   const ALERT_SOUND_SRC = 'sounds/alert_nudge.mp3';
+  const ALERT_SOUND_2_SRC = 'sounds/alert_nudge_2.mp3';
 
   const WALLPAPERS = [
     { id: 'telegram_night', name: 'Telegram Đêm', preview: 'linear-gradient(135deg, #0b192c 0%, #16324f 45%, #184e68 100%)' },
@@ -356,9 +357,10 @@
       });
     }
 
-    playAlertTone() {
-      this._playViaWebAudio(ALERT_SOUND_SRC, { loop: false, channel: 'fx' }).then((ok) => {
-        if (!ok) this._safePlay(this.alertAudio, ALERT_SOUND_SRC, false);
+    playAlertTone(variant = 1) {
+      const src = variant === 2 ? ALERT_SOUND_2_SRC : ALERT_SOUND_SRC;
+      this._playViaWebAudio(src, { loop: false, channel: 'fx' }).then((ok) => {
+        if (!ok) this._safePlay(this.alertAudio, src, false);
       });
     }
   }
@@ -416,6 +418,7 @@
     RINGTONES,
     MESSAGE_TONES,
     ALERT_SOUND_SRC,
+    ALERT_SOUND_2_SRC,
     WALLPAPERS,
     FONTS,
     EMOJI_CATEGORIES,

@@ -473,9 +473,15 @@
           if (appState.activeRoom && appState.activeRoom.roomId === msg.roomId) renderMessages();
         }
       } else if (msg.type === 'nudge-alert') {
-        triggerIncomingAlertBanner(msg.fromName || msg.fromUserId || 'Ai đó');
+        const v = msg.variant === 2 ? 2 : 1;
+        triggerIncomingAlertBanner(msg.fromName || msg.fromUserId || 'Ai đó', v);
         if (document.hidden && msg.fromUserId !== appState.userId) {
-          showOsNotification(`🚨 CẢNH BÁO TỪ ${msg.fromName || msg.fromUserId}!`, 'Có tin nhắn quan trọng đang chờ bạn!');
+          showOsNotification(
+            v === 2
+              ? `⚡ CẢNH BÁO 2 TỪ ${msg.fromName || msg.fromUserId}!`
+              : `🚨 CẢNH BÁO TỪ ${msg.fromName || msg.fromUserId}!`,
+            v === 2 ? 'Ra xã hội làm ăn bươn chải... Mở MVT CHAT ngay!' : 'Có tin nhắn quan trọng đang chờ bạn!'
+          );
         }
       } else if (msg.type === 'ntfy-saved') {
         localStorage.setItem('mvt_ntfy_topic', msg.ntfyTopic || '');
@@ -1271,19 +1277,27 @@
   // Alert / Nudge Button (#5 Sound) + Dynamic Island Toast + Screen Shake
   // =========================================================================
   let alertToastTimer = null;
-  function triggerIncomingAlertBanner(fromName) {
+  function triggerIncomingAlertBanner(fromName, variant = 1) {
     if (window.MVTStudio && window.MVTStudio.audio) {
-      window.MVTStudio.audio.playAlertTone();
+      window.MVTStudio.audio.playAlertTone(variant);
     }
     const banner = document.getElementById('alertToastBanner');
     const titleEl = document.getElementById('alertToastTitle');
     const subEl = document.getElementById('alertToastSub');
-    if (titleEl) titleEl.textContent = `🚨 Cảnh báo từ ${fromName}!`;
-    if (subEl) subEl.textContent = 'Có tin nhắn quan trọng đang chờ bạn!';
+    if (titleEl) {
+      titleEl.textContent = variant === 2
+        ? `⚡ Cảnh báo 2 từ ${fromName}!`
+        : `🚨 Cảnh báo từ ${fromName}!`;
+    }
+    if (subEl) {
+      subEl.textContent = variant === 2
+        ? 'Chỉ có làm, chịu khó, cần cù thì bù siêng năng!'
+        : 'Có tin nhắn quan trọng đang chờ bạn!';
+    }
     if (banner) {
       banner.classList.remove('hidden');
       if (alertToastTimer) clearTimeout(alertToastTimer);
-      alertToastTimer = setTimeout(() => banner.classList.add('hidden'), 3800);
+      alertToastTimer = setTimeout(() => banner.classList.add('hidden'), 5000);
     }
     document.body.classList.remove('mvt-shake');
     void document.body.offsetWidth;
@@ -1297,6 +1311,20 @@
       if (!appState.activeRoom) return;
       sendWs({
         type: 'nudge-alert',
+        variant: 1,
+        roomId: appState.activeRoom.roomId,
+        targetUserId: appState.activeRoom.peerUserId || null,
+      });
+    });
+  }
+
+  const btnAlertNudge2 = document.getElementById('btnAlertNudge2');
+  if (btnAlertNudge2) {
+    btnAlertNudge2.addEventListener('click', () => {
+      if (!appState.activeRoom) return;
+      sendWs({
+        type: 'nudge-alert',
+        variant: 2,
         roomId: appState.activeRoom.roomId,
         targetUserId: appState.activeRoom.peerUserId || null,
       });

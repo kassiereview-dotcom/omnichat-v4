@@ -696,22 +696,30 @@ function startEmbeddedServer(options = {}) {
       if (type === 'nudge-alert') {
         const roomId = String(msg.roomId || '');
         const targetUserId = msg.targetUserId || null;
+        const variant = msg.variant === 2 ? 2 : 1;
         const senderName = (state.users[senderId] && state.users[senderId].displayName) || senderId;
         const payload = {
           type: 'nudge-alert',
           roomId,
+          variant,
           fromUserId: senderId,
           fromName: senderName,
           timestamp: Date.now(),
         };
+        const pushTitle = variant === 2
+          ? `⚡ CẢNH BÁO 2 TỪ ${senderName.toUpperCase()}!`
+          : `🚨 CẢNH BÁO TỪ ${senderName.toUpperCase()}!`;
+        const pushBody = variant === 2
+          ? 'Ra xã hội làm ăn bươn chải... Mở MVT CHAT ngay!'
+          : 'Có tin nhắn kìa! Bấm vào để mở MVT CHAT ngay!';
         if (targetUserId) {
           sendToUser(senderId, payload);
           if (targetUserId !== senderId) sendToUser(targetUserId, payload);
           notifyRecipientsViaNtfy([targetUserId], senderId, {
-            title: `🚨 CẢNH BÁO TỪ ${senderName.toUpperCase()}!`,
-            message: 'Có tin nhắn kìa! Bấm vào để mở MVT CHAT ngay!',
+            title: pushTitle,
+            message: pushBody,
             priority: 5,
-            tags: ['rotating_light'],
+            tags: [variant === 2 ? 'zap' : 'rotating_light'],
           });
         } else {
           const room = state.rooms[roomId];
@@ -724,10 +732,10 @@ function startEmbeddedServer(options = {}) {
             broadcast(payload);
           }
           notifyRecipientsViaNtfy(members, senderId, {
-            title: `🚨 CẢNH BÁO TỪ ${senderName.toUpperCase()}!`,
-            message: 'Có tin nhắn kìa! Bấm vào để mở MVT CHAT ngay!',
+            title: pushTitle,
+            message: pushBody,
             priority: 5,
-            tags: ['rotating_light'],
+            tags: [variant === 2 ? 'zap' : 'rotating_light'],
           });
         }
         return;
